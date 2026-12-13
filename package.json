@@ -1,0 +1,12 @@
+{
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node --test fit.test.mjs"
+  },
+  "private": true,
+  "type": "module",
+  "name": "fitting-room"
+}

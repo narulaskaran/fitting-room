@@ -1,0 +1,22 @@
+node_modules/
+build/
+.venv/
+__pycache__/
+.env*
+*.log
+# Local fitting inputs, model exports and captures
+private/
+profile.json
+*.glb
+!public/mannequin.glb
+!public/variants.glb
+*.png
+!public/wardrobe.png
+*.jpg
+*.jpeg
+*.webp
+*.heic
+*.task
+face.txt
+shape.txt
+projection.txt

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Fitting Room · Personal studio</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/studio.css" />
+    <script type="importmap">
+      { "imports": { "three": "/three.module.js" } }
+    </script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span data-icon="hanger"></span>Fitting Room</div>
+      <button id="profile" data-icon="ruler">My fit</button>
+      <button id="saved" data-icon="bookmark">Saved <b id="count">0</b></button>
+      <button id="save" class="primary" data-icon="plus">Save look</button>
+    </header>
+    <main>
+      <section id="stage">
+        <div class="bar">
+          <button id="compare" data-icon="compare">Compare</button
+          ><span id="comparelabel" hidden>Original &nbsp; / &nbsp; Editing</span>
+          <button class="circle" id="camera" title="Save a picture" data-icon="camera"></button>
+          <button class="circle" id="expand" title="Toggle large view" data-icon="expand"></button>
+        </div>
+        <div id="viewport"></div>
+        <div id="loading">Preparing your model…</div>
+        <div id="viewtools">
+          <div class="toolbar">
+            <button id="out" data-icon="minus" title="Zoom out"></button
+            ><button id="in" data-icon="plus" title="Zoom in"></button><i></i>
+            <button id="spin" data-icon="spin" title="Rotate automatically" aria-pressed="false"></button>
+            <button id="clay" data-icon="cube" title="Clay view" aria-pressed="false"></button>
+            <button id="focus" data-icon="tee" title="Focus on this garment"></button>
+            <button id="face" data-icon="focus" title="Face close-up"></button>
+            <button id="reset" data-icon="reset" title="Reset camera"></button>
+          </div>
+          <span id="hint">Drag to rotate &nbsp; · &nbsp; Scroll or pinch to zoom</span>
+        </div>
+      </section>
+      <aside>
+        <div class="between">
+          <h1>Style your look</h1>
+          <button id="upload" class="outline" data-icon="upload">Try a photo</button>
+        </div>
+        <nav id="tabs">
+          <button data-icon="tee">Tops</button><button data-icon="pants">Bottoms</button
+          ><button data-icon="shoe">Shoes</button>
+        </nav>
+        <div id="options"></div>
+        <div id="reference"></div>
+        <div class="between">
+          <h3>Color</h3>
+          <span id="tone"></span>
+        </div>
+        <div id="colors"></div>
+        <div id="fabric"></div>
+        <div id="sizes"></div>
+        <div id="guide"></div>
+        <div class="caption">
+          Cut and drape are approximate. Check the listing against your measurements before buying.
+        </div>
+        <div class="between subtle">
+          <button id="clear" data-icon="reset">Reset outfit</button
+          ><button id="logfit" data-icon="plus">Record fit</button
+          ><a href="/portrait.glb" download>Base model ↓</a>
+        </div>
+      </aside>
+    </main>
+    <dialog id="modal">
+      <div class="between">
+        <h2 id="title"></h2>
+        <button class="circle" data-icon="close" title="Close" id="dismiss"></button>
+      </div>
+      <div id="contents"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
