@@ -13,8 +13,9 @@
   <body>
     <header>
       <div class="brand"><span data-icon="hanger"></span>Fitting Room</div>
+      <button id="shortlist" data-icon="bag">Considering <b class="count" id="pcount">0</b></button>
       <button id="profile" data-icon="ruler">My fit</button>
-      <button id="saved" data-icon="bookmark">Saved <b id="count">0</b></button>
+      <button id="saved" data-icon="bookmark">Saved <b class="count" id="count">0</b></button>
       <button id="save" class="primary" data-icon="plus">Save look</button>
     </header>
     <main>
@@ -41,6 +42,24 @@
         </div>
       </section>
       <aside>
+        <form id="linkform" class="linkbar">
+          <h3>Thinking of buying something?</h3>
+          <p>
+            Paste a product link. We'll pull the photos, size chart and fit notes, then suggest your size.
+          </p>
+          <div class="row">
+            <input
+              id="link"
+              type="url"
+              inputmode="url"
+              required
+              placeholder="https://store.com/products/…"
+              aria-label="Product link"
+            />
+            <button class="primary" data-icon="link">Check it</button>
+          </div>
+          <small id="aistatus"></small>
+        </form>
         <div class="between">
           <h1>Style your look</h1>
           <button id="upload" class="outline" data-icon="upload">Try a photo</button>
@@ -65,6 +84,7 @@
         <div class="between subtle">
           <button id="clear" data-icon="reset">Reset outfit</button
           ><button id="logfit" data-icon="plus">Record fit</button
+          ><button id="fitcheck" data-icon="camera">Fit check</button
           ><a href="/portrait.glb" download>Base model ↓</a>
         </div>
       </aside>

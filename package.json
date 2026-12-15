@@ -1,10 +1,11 @@
 {
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "three": "^0.187.0"
   },
   "scripts": {
     "start": "node serve.mjs",
-    "test": "node --test fit.test.mjs"
+    "test": "node --test fit.test.mjs sizing.test.mjs"
   },
   "private": true,
   "type": "module",
