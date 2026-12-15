@@ -220,7 +220,7 @@ let syncing = false,
   syncMessage = '';
 function syncAge() {
   const minutes = Math.floor((Date.now() - Date.parse(profile.notesTimestamp)) / 60000);
-  if (!Number.isFinite(minutes)) return 'Not synced from ' + label() + ' yet';
+  if (!Number.isFinite(minutes)) return 'No notes from ' + label() + ' yet';
   const age =
     minutes < 1
       ? 'just now'
@@ -229,7 +229,7 @@ function syncAge() {
         : minutes < 1440
           ? Math.floor(minutes / 60) + ' h ago'
           : Math.floor(minutes / 1440) + ' d ago';
-  return 'Synced from ' + label() + ' ' + age;
+  return 'Notes from ' + label() + ' · read ' + age;
 }
 async function refreshNotes(button) {
   syncing = true;
@@ -257,11 +257,11 @@ async function refreshNotes(button) {
     syncMessage = {
       updated: 'Profile updated',
       unchanged: 'Already up to date',
-      cached: 'Notes unavailable · using cached profile',
-      unavailable: 'Notes unavailable',
+      cached: 'Could not read the notes · using the last profile',
+      unavailable: 'No readable notes',
     }[data.status];
   } catch {
-    syncMessage = 'Could not refresh notes.';
+    syncMessage = 'Could not re-read the notes.';
   } finally {
     syncing = false;
     if (modal.open && $('notesRefresh')) openFit();
@@ -273,7 +273,7 @@ function openFit() {
     'My fit',
     `<p>${profile.source ? clean(profile.source) + ' fit history and your local try-ons.' : 'Record a try-on to start your fit history.'} Exact results apply only to that item and size. Try uses a similar silhouette.</p>
     <div class="notice">${['Tops', 'Pants', 'Shoes'].map((n, i) => `<h3>${n} · ${clean(profile.baseline[i])}</h3><p>${clean(profile.notes[i])}</p>`).join('')}<p>${clean(profile.shorts)}</p></div>
-    ${profile.notesEnabled ? `<button class="outline wide" id="notesRefresh" ${syncing ? 'disabled' : ''}>${syncing ? 'Syncing…' : 'Refresh from ' + clean(label())}</button><p id="notesStatus" role="status">${syncAge()}${syncMessage ? ' · ' + syncMessage : ''}</p>` : ''}
+    ${profile.notesEnabled ? `<button class="outline wide" id="notesRefresh" ${syncing ? 'disabled' : ''}>${syncing ? 'Reading…' : 'Re-read notes'}</button><p id="notesStatus" role="status">${syncAge()}${syncMessage ? ' · ' + syncMessage : ''}</p>` : ''}
     <div class="segments" id="filter">${['Tops', 'Bottoms', 'Shoes', ...(profile.items.some((r) => r[0] === 12) ? ['Other'] : [])].map((n) => `<button>${n}</button>`).join('')}</div><div id="history"></div>
     <div class="pair"><button id="mybody" class="outline wide">My measurements</button><button id="measure" class="primary wide">Check a size chart</button></div>`,
   );
