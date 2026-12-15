@@ -9,6 +9,7 @@ import { join, basename } from 'node:path';
 const ALLOWED_BINARIES = ['public/mannequin.glb', 'public/variants.glb', 'public/wardrobe.png'];
 const PRIVATE_NAMES = [
   'fit.json',
+  'studio.db',
   'profile.json',
   'notes-profile.json',
   'portrait.glb',
@@ -35,6 +36,7 @@ test('no private data files or folders are tracked', () => {
   const bad = tracked.filter(
     (f) =>
       PRIVATE_NAMES.includes(basename(f)) ||
+      /\.db(?:-.*)?$/i.test(f) ||
       /^(private|notes|data)\//.test(f) ||
       (f !== '.env.example' && /\.env/.test(f)),
   );

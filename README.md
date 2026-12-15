@@ -21,11 +21,13 @@ For model-assisted reading, fit checks and clothing notes, optionally sign in on
 docker compose run --rm fitting-room codex login --device-auth
 ```
 
-See [Model backend](#model-backend) for API keys. The Compose volume `fitting-room-data` holds server data and the Codex login under `/data`. To back it up, create a private directory outside the checkout and copy the contents into it. Protect the backup like a password. Browser-local records need separate browser backups. Running `docker compose down -v` deletes the volume.
+See [Model backend](#model-backend) for API keys. The Compose volume `fitting-room-data` holds server data and the Codex login under `/data`. To back it up, create a private directory outside the checkout and copy the contents into it. Protect the backup like a password. Stop the service before copying the volume. For a live database-only backup, use the SQLite CLI’s `.backup` command on `studio.db`. Running `docker compose down -v` deletes the volume.
 
 ```sh
 mkdir -m 700 ../studio-backup
+docker compose stop fitting-room
 docker compose cp fitting-room:/data/. ../studio-backup/
+docker compose start fitting-room
 ```
 
 To use a [compatible avatar](#data-and-deployment), copy it from outside the checkout, restart the service and reload the page.
@@ -107,15 +109,19 @@ Product reads with a profile include a style check. Explicit brand rules can sug
 - Select a silhouette, color, pattern, size and cut. Use the garment, face or reset buttons to change framing. Drag to orbit, scroll or pinch to zoom, and right-drag or two-finger drag to pan.
 - **Try a photo** accepts a local image, a pasted screenshot or a drop. Tap to sample a color. Drag over a fabric repeat, chest graphic or torso panel to project it onto the template. Select a region without background or sleeves. A known product identifier in the link or name can recall a fit record.
 - **Compare** pins the left outfit and allows edits on the right. Both views rotate together. The camera downloads a PNG of the preview. The GLB link downloads the original model.
-- **My fit** distinguishes historical evidence from starting sizes. A past verdict is specific to one item and size. **Record fit** adds browser-local feedback for future use.
+- **My fit** distinguishes historical evidence from starting sizes. A past verdict is specific to one item and size. **Record fit** adds feedback for future use.
 - **Check size chart** compares body dimensions against inclusive retailer ranges, or flat garment measurements against a favorite of the same shape. Use matching units and measurement points. A complete row is required for a match. The garment comparison minimizes summed absolute differences. Use the displayed size labels for previewing a chart row.
 - The model uses approximate proportions. Changes to cut, size and garment dimensions are bounded visual adjustments on fixed templates. Body measurements are used for chart comparisons only. Shoes use a shared sneaker shape. Fabric stretch, pressure, movement and tailoring require an actual try-on.
 
 ## Data and deployment
 
-The demo listens on loopback. For a personal instance, set `FITTING_ROOM_DATA` to a private directory with optional `portrait.glb` and `fit.json` files. The model needs this project's mesh names, topology and coordinate system. The server streams the selected avatar from `/portrait.glb` and never lists the directory. Keep private files outside Git. Use separate ports for separate profiles because the browser stores fit records, measurements and body proportions in local storage, and saved looks, considered products and fit checks (with small photo thumbnails) in IndexedDB by origin.
+The demo listens on loopback. For a personal instance, set `FITTING_ROOM_DATA` to a private directory with optional `portrait.glb` and `fit.json` files. The model needs this project's mesh names, topology and coordinate system. The server streams the selected avatar from `/portrait.glb` and never lists the directory. Keep private files outside Git.
 
-The server fetches only public internet addresses on standard ports, so a pasted link cannot reach this machine or the local network. `/api/image` proxies listing photos for color sampling under the same rule. Fit-check photos are sent to the model provider for analysis and are not stored by the server.
+With `FITTING_ROOM_DATA` set, the studio saves looks, considered products, fit checks (including small photo thumbnails), try-ons, measurements, garment references and body proportions in `studio.db` in that directory. All browsers reaching the same instance share these records. Reload to see changes from another device. Use a separate data directory and origin for each profile.
+
+After upgrading, open the studio once at each address and in each browser you used previously. The studio imports that origin’s existing records and leaves the browser copies intact. Newer records win conflicts, and the server keeps its version on a tie. Without a data directory, the demo saves only in the current browser’s local storage and IndexedDB.
+
+The server fetches only public internet addresses on standard ports, so a pasted link cannot reach this machine or the local network. `/api/image` proxies listing photos for color sampling under the same rule. The server sends full fit-check photos to the model provider for analysis and retains only thumbnails when you save a check.
 
 ### Advanced networking
 
@@ -125,10 +131,11 @@ Node binds to loopback by default. The image sets `FITTING_ROOM_HOST=0.0.0.0` to
 
 ## Development
 
-- `public/app.js` handles the wardrobe, photo sampling, local fit log and saved looks.
+- `public/app.js` handles the wardrobe, photo sampling, fit log and saved looks.
 - `public/viewer.js` manages Three.js rendering, garment deformation and synchronized comparisons.
 - `public/fit.js` evaluates size charts entered by hand. `public/sizing.js` normalizes extracted charts and computes suggestions, body estimates and learned ease. It runs in both Node and the browser. Run `npm test`.
 - `product.mjs` fetches and parses listings. `agent.mjs` runs the model for page reading and fit checks.
+- `store.mjs` manages the private SQLite database. `public/storage.js` handles browser storage and migration through `/api/store`.
 - `serve.mjs` serves an explicit set of files and the `/api/product`, `/api/fitcheck` and `/api/image` routes, with an optional private profile.
 - `python3 generate.py` rebuilds the generic mannequin. `python3 variants.py` rebuilds the collar, placket, buttons and exposed limbs. Install NumPy, SciPy, Pillow and trimesh for regeneration. The sleeve and shorts draw ranges depend on the garment grid dimensions.
 

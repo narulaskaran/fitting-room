@@ -21,3 +21,6 @@ profile.json
 face.txt
 shape.txt
 projection.txt
+
+*.db
+*.db-*
