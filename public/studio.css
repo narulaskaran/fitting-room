@@ -998,3 +998,19 @@ h3.gap {
 #shape label small {
   float: right;
 }
+.stylecheck {
+  margin: 14px 0;
+  font-size: 13px;
+}
+.stylecheck p,
+.stylecheck .chips {
+  margin: 5px 0;
+}
+.stylecheck p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.find {
+  white-space: nowrap;
+}
