@@ -33,7 +33,10 @@ test('only allow-listed generic binary assets are tracked', () => {
 
 test('no private data files or folders are tracked', () => {
   const bad = tracked.filter(
-    (f) => PRIVATE_NAMES.includes(basename(f)) || /^(private|notes|data)\//.test(f) || /\.env/.test(f),
+    (f) =>
+      PRIVATE_NAMES.includes(basename(f)) ||
+      /^(private|notes|data)\//.test(f) ||
+      (f !== '.env.example' && /\.env/.test(f)),
   );
   assert.deepEqual(bad, []);
 });

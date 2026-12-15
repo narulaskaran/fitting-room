@@ -2,7 +2,46 @@
 
 A browser-based, single-user 3D outfit preview for deciding what to buy. Paste a product link and the studio reads the listing's photos, size chart and fit notes, suggests your size and dresses the 3D model in it. Fit checks (photos of you wearing a piece) teach it how clothes actually fit you. The default demo uses a generated mannequin.
 
-## Quick start
+## Run it with Docker
+
+Use Docker Compose 2.24 or newer. Copy the clone URL from the repository’s **Code** menu and substitute it below.
+
+```sh
+git clone <repository-url> fitting-room
+cd fitting-room
+cp .env.example .env  # optional
+docker compose up -d --build
+```
+
+Open [Fitting Room](http://localhost:8764). The mannequin and basic product reader work immediately. To change the local port, set `FITTING_ROOM_PORT` in `.env` and run `docker compose up -d` again.
+
+For model-assisted reading, fit checks and clothing notes, optionally sign in once and refresh the page.
+
+```sh
+docker compose run --rm fitting-room codex login --device-auth
+```
+
+See [Model backend](#model-backend) for API keys. The Compose volume `fitting-room-data` holds server data and the Codex login under `/data`. To back it up, create a private directory outside the checkout and copy the contents into it. Protect the backup like a password. Browser-local records need separate browser backups. Running `docker compose down -v` deletes the volume.
+
+```sh
+mkdir -m 700 ../studio-backup
+docker compose cp fitting-room:/data/. ../studio-backup/
+```
+
+To use a [compatible avatar](#data-and-deployment), copy it from outside the checkout, restart the service and reload the page.
+
+```sh
+docker compose cp ../portrait.glb fitting-room:/data/portrait.glb
+docker compose restart fitting-room
+```
+
+For [clothing notes](#optional-clothing-notes), run `docker compose cp ../notes/. fitting-room:/data/notes/` with Markdown or text files, then choose **My fit → Re-read notes** or run the following command.
+
+```sh
+curl -X POST -H 'X-Studio: 1' http://localhost:8764/api/notes
+```
+
+## Run the demo with Node.js
 
 Use Node.js 24. From the project root run
 
@@ -39,22 +78,27 @@ The proportions can also be set by hand or matched to your measurements under My
 
 ## Model backend
 
-Page reading and fit checks call a model through a CLI on this machine. The default is the Codex CLI with `gpt-6.3-astra` at low effort, using the signed-in Codex subscription. Page reading still works without a model, with less coverage. Fit checks require one.
+Basic page reading works without a model. In `auto` mode the server looks for Codex with a saved login, then an Anthropic API key or auth token, then a separately installed Claude Code CLI. The Docker image includes Codex. Photo analysis requires Codex or the Anthropic API. Enabled model features send relevant listing text, notes or photos to the provider.
 
-| Variable              | Default                           | Purpose                                                                                        |
-| --------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `FITTING_ROOM_AI`     | `auto`                            | `codex`, `claude` (Claude Code CLI), `api` (Anthropic API key) or `off`. `auto` prefers Codex. |
-| `FITTING_ROOM_MODEL`  | `gpt-6.3-astra` for Codex         | Model name for the chosen backend.                                                             |
-| `FITTING_ROOM_EFFORT` | `low`                             | Reasoning effort.                                                                              |
-| `FITTING_ROOM_CODEX`  | `~/.local/bin/codex`, then `PATH` | Path to the CLI when a service has a minimal `PATH`.                                           |
+For an OpenAI API key, export `OPENAI_API_KEY` in your shell and pipe it into the one-time login. Setting the variable alone does not log Codex in.
+
+```sh
+printenv OPENAI_API_KEY | docker compose run --rm -T fitting-room codex login --with-api-key
+```
+
+For Anthropic, set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in `.env` and run `docker compose up -d`. Use `FITTING_ROOM_AI=api` to prefer it over an existing Codex login.
+
+- `FITTING_ROOM_AI` accepts `auto`, `codex`, `api`, `claude` or `off`.
+- `FITTING_ROOM_MODEL` overrides the default model (`gpt-6.3-astra` for Codex, `claude-opus-5-5` for Claude). `FITTING_ROOM_EFFORT` defaults to `low`.
+- `FITTING_ROOM_CODEX` and `FITTING_ROOM_CLAUDE` override CLI discovery. `CODEX_HOME` defaults to `~/.codex` outside Docker and `/data/codex` in the image.
 
 Each Codex run happens in an empty temporary directory with a read-only sandbox and is not persisted. A product page takes about 5 to 20 seconds and a fit check about 15 to 30 seconds.
 
 ## Optional clothing notes
 
-Put free-form notes about how clothes fit you (sizes by brand, items you kept or returned, style preferences, a wishlist) as Markdown or text files in `notes/` inside the private data directory, or point `FITTING_ROOM_NOTES_DIR` elsewhere. Any tool can write them, for example a scheduled export from another assistant. Keep them outside the checkout. Set `FITTING_ROOM_NOTES_LABEL` to name the source in the UI (default "your notes") or `FITTING_ROOM_NOTES=0` to turn this off. The demo never reads notes.
+Put free-form notes about how clothes fit you (sizes by brand, items you kept or returned, style preferences, a wishlist) as Markdown or text files in `notes/` inside the private data directory, or point `FITTING_ROOM_NOTES_DIR` elsewhere. Keep them outside the checkout. Set `FITTING_ROOM_NOTES_LABEL` to name the source in the UI (default "your notes") or `FITTING_ROOM_NOTES=0` to turn this off. Without a data directory the server skips notes.
 
-Fitting Room never fetches notes itself; whatever writes them pushes them in. At startup, on **My fit → Re-read notes**, and on `POST /api/notes` (loopback, with the `X-Studio: 1` header, so a job that updates the files can ask for ingestion), the server hashes the files. When they change, the configured model distills them into a structured profile: usual sizes, brand rules, item verdicts, build notes, style preferences and wishlist. The private data directory holds the last successful result in `notes-profile.json`, which stays available when the model is unreachable. The server merges this history in memory and leaves `fit.json` untouched.
+Fitting Room never fetches notes itself; whatever writes them pushes them in. At startup, on **My fit → Re-read notes**, and on `POST /api/notes` (with the `X-Studio: 1` header, so a job that updates the files can ask for ingestion), the server hashes the files. When they change, the configured model distills them into a structured profile: usual sizes, brand rules, item verdicts, build notes, style preferences and wishlist. The private data directory holds the last successful result in `notes-profile.json`, which stays available when the model is unreachable. The server merges this history in memory and leaves `fit.json` untouched.
 
 Product reads with a profile include a style check. Explicit brand rules can suggest a size when stronger measurement evidence is missing. Unconfirmed purchases are excluded from sizing. Fit checks receive build notes and same-brand history. The Considering panel lists the wishlist: **Add** reads a linked product and **Find it** searches for one. Wishlist links are never fetched automatically.
 
@@ -69,40 +113,15 @@ Product reads with a profile include a style check. Explicit brand rules can sug
 
 ## Data and deployment
 
-The demo listens on loopback. For a personal instance, set `FITTING_ROOM_DATA` to a private directory with a compatible `portrait.glb` and optional `fit.json`. The model needs this project's mesh names, topology and coordinate system. The server streams the selected avatar from `/portrait.glb` and never lists the directory. Keep private files outside Git. Use separate ports for separate profiles because the browser stores fit records, measurements and body proportions in local storage, and saved looks, considered products and fit checks (with small photo thumbnails) in IndexedDB by origin.
+The demo listens on loopback. For a personal instance, set `FITTING_ROOM_DATA` to a private directory with optional `portrait.glb` and `fit.json` files. The model needs this project's mesh names, topology and coordinate system. The server streams the selected avatar from `/portrait.glb` and never lists the directory. Keep private files outside Git. Use separate ports for separate profiles because the browser stores fit records, measurements and body proportions in local storage, and saved looks, considered products and fit checks (with small photo thumbnails) in IndexedDB by origin.
 
 The server fetches only public internet addresses on standard ports, so a pasted link cannot reach this machine or the local network. `/api/image` proxies listing photos for color sampling under the same rule. Fit-check photos are sent to the model provider for analysis and are not stored by the server.
 
-The private service optionally supports `FITTING_ROOM_TAILSCALE=1` on Linux. It also binds to the Tailscale IPv4 address and allows devices from the same Tailscale user at startup. Restart the service after devices change. This is a personal development setup. Before offering a public service, add user isolation, authentication, upload and deletion policies, and a general avatar creation workflow. Review redistribution rights for assets and dependencies before release.
+### Advanced networking
 
-## Running in Docker
+The app has no authentication. Keep the default loopback publication unless you trust everyone who can reach the service. For LAN access, replace `127.0.0.1` in the Compose port mapping with the host’s LAN address, set `FITTING_ROOM_ALLOWED_HOSTS` in `.env` to the comma-separated names or addresses clients use, and run `docker compose up -d`. A bare host allows any port. Include a port to restrict that entry. Host validation does not authenticate clients. Restrict access with a firewall.
 
-The `Dockerfile` builds only the server and public assets. Nothing private is baked into the image: mount the private data directory and the model login at runtime. A personal compose service looks like this:
-
-```yaml
-services:
-  fitting-room:
-    build: .
-    image: fitting-room:local
-    restart: unless-stopped
-    network_mode: host # keeps the loopback/Tailscale binding and host checks
-    user: '1000:1000' # the user that owns the data dir and Codex login
-    environment:
-      - HOME=/home/you
-      - PORT=8764
-      - FITTING_ROOM_DATA=/home/you/.local/share/fitting-room
-      - FITTING_ROOM_TAILSCALE=1 # optional
-      - FITTING_ROOM_CODEX=/home/you/.codex/packages/standalone/current/bin/codex
-    volumes:
-      - /home/you/.local/share/fitting-room:/home/you/.local/share/fitting-room
-      - /home/you/.codex:/home/you/.codex # Codex CLI and its login; it refreshes tokens
-      - /usr/bin/tailscale:/usr/bin/tailscale:ro # only with FITTING_ROOM_TAILSCALE
-      - /run/tailscale/tailscaled.sock:/run/tailscale/tailscaled.sock
-    tmpfs:
-      - /tmp
-```
-
-Mount `.codex` at the same absolute path as on the host because the standalone Codex install links to its release by absolute path. Clothing notes, if any, go in the mounted data directory's `notes/` folder.
+Node binds to loopback by default. The image sets `FITTING_ROOM_HOST=0.0.0.0` to accept bridge traffic from any source. Avoid host networking with that setting. On Linux, a private Node deployment with a data directory and the Tailscale CLI can set `FITTING_ROOM_TAILSCALE=1` to bind only loopback and the Tailscale IPv4 address and allow devices belonging to the same user. Restart after devices change.
 
 ## Development
 

@@ -50,7 +50,7 @@ const profile = {
 Object.assign(
   profile,
   await fetch('/profile', { headers: { 'X-Studio': '1' } })
-    .then((r) => (r.status === 200 ? r.json() : null))
+    .then((r) => (r.status === 200 ? r.json() : { notesEnabled: r.headers.has('X-Notes-Enabled') }))
     .catch(() => null),
 );
 const styles = [
@@ -652,15 +652,13 @@ $('link').addEventListener('paste', (e) => {
 });
 fetch('/api/status')
   .then((r) => r.json())
-  .then(({ ai }) => {
-    const who = ai && { codex: 'Astra', claude: 'Claude', api: 'Claude' }[ai.mode];
+  .then(({ ai, message }) => {
+    const who = ai && { codex: 'Codex', claude: 'Claude', api: 'Claude' }[ai.mode];
     $('aistatus').textContent = ai
       ? `${who} reads size charts and fit notes · ${ai.model} · ${ai.effort} effort`
-      : 'Basic page reading. Sign in to the Codex CLI for smarter reading and fit checks.';
-    fitAi = !!ai;
+      : message;
   })
   .catch(() => {});
-let fitAi = false;
 
 async function keepProduct(p, extra = {}) {
   const old = await shelf('get', p.url, 'products').catch(() => null);
@@ -976,7 +974,7 @@ async function openFitCheck() {
   ];
   popup(
     'Fit check',
-    `<p>Upload photos of yourself wearing something you own or are trying on. Astra compares how it sits on you with the garment's measurements, then refines your body estimates, 3D proportions and future size suggestions.</p>
+    `<p>Upload photos of yourself wearing something you own or are trying on. The model compares how it sits on you with the garment's measurements, then refines your body estimates, 3D proportions and future size suggestions.</p>
     <label id="drop">${icon('upload')} Add up to 4 photos <small>Front, side and back · good light · full garment in view</small><input hidden id="fitfiles" type="file" accept="image/*" multiple></label>
     <div id="fitphotos" class="photos"></div>
     <form id="fitform">
@@ -985,7 +983,7 @@ async function openFitCheck() {
       <label>How does it feel?<select id="fitfeel">${options(['No comment', 'Comfortable', 'Tight', 'Loose', 'Too short', 'Too long'], 'No comment')}</select></label></div>
       <label>Notes · optional<input id="fitnote" maxlength="200" placeholder="Snug across the back when reaching…"></label>
       <small id="fitknown"></small>
-      <small>Photos are sent to ${fitAi ? 'Astra through your Codex subscription' : 'the model'} for this analysis. They are kept only in this browser.</small>
+      <small>Photos are sent to the configured model for this analysis. They are kept only in this browser.</small>
       <button class="primary wide" id="analyze">Analyze fit</button>
     </form>`,
   );
@@ -1027,8 +1025,8 @@ async function openFitCheck() {
           .map(([k, v]) => `${k} ${fmt(v)}in`)
           .join(', ')
       : s.product
-        ? 'Garment measurements are not known for this size. Astra will rely on the photos.'
-        : 'Not from a listing. Astra will rely on the photos and the size label.';
+        ? 'Garment measurements are not known for this size. The model will rely on the photos.'
+        : 'Not from a listing. The model will rely on the photos and the size label.';
   };
   $('fititem').onchange = pickSource;
   $('fitsize').oninput = () => {
@@ -1137,7 +1135,7 @@ function showFitResult(check) {
       .filter((a) => a.note && a.fit !== 'not visible')
       .map((a) => `<li><b>${clean(a.area)}</b> ${clean(a.note)}</li>`)
       .join('')}</ul>
-    ${r.estimates.length ? `<h3 class="gap">What Astra learned about your body</h3><div class="tablewrap"><table class="chart"><thead><tr><th></th><th>Estimate</th><th>Before</th></tr></thead><tbody>${r.estimates.map((e) => `<tr><td>${clean(bodyFields[e.measure] || e.measure)}</td><td>${fmt(e.value)}in <small>${fmt(e.low)}–${fmt(e.high)}</small></td><td>${before.values[e.measure] ? fmt(before.values[e.measure]) + 'in' : '–'}</td></tr><tr class="basis"><td colspan="3"><small>${clean(e.basis)}</small></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${r.estimates.length ? `<h3 class="gap">What the model learned about your body</h3><div class="tablewrap"><table class="chart"><thead><tr><th></th><th>Estimate</th><th>Before</th></tr></thead><tbody>${r.estimates.map((e) => `<tr><td>${clean(bodyFields[e.measure] || e.measure)}</td><td>${fmt(e.value)}in <small>${fmt(e.low)}–${fmt(e.high)}</small></td><td>${before.values[e.measure] ? fmt(before.values[e.measure]) + 'in' : '–'}</td></tr><tr class="basis"><td colspan="3"><small>${clean(e.basis)}</small></td></tr>`).join('')}</tbody></table></div>` : ''}
     <h3 class="gap">3D proportions</h3><p>${Object.keys(next)
       .map((k) => `${k} ${Math.round((now[k] - 1) * 100)}% → <b>${Math.round((next[k] - 1) * 100)}%</b>`)
       .join(' · ')}</p>
