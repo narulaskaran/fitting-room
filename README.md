@@ -50,6 +50,14 @@ Page reading and fit checks call a model through a CLI on this machine. The defa
 
 Each Codex run happens in an empty temporary directory with a read-only sandbox and is not persisted. A product page takes about 5 to 20 seconds and a fit check about 15 to 30 seconds.
 
+## Optional clothing notes
+
+Put free-form notes about how clothes fit you (sizes by brand, items you kept or returned, style preferences, a wishlist) as Markdown or text files in `notes/` inside the private data directory, or point `FITTING_ROOM_NOTES_DIR` elsewhere. Any tool can write them, for example a scheduled export from another assistant. Keep them outside the checkout. Set `FITTING_ROOM_NOTES_LABEL` to name the source in the UI (default "your notes") or `FITTING_ROOM_NOTES=0` to turn this off. The demo never reads notes.
+
+At startup and on **My fit → Refresh**, the server hashes the files. When they change, the configured model distills them into a structured profile: usual sizes, brand rules, item verdicts, build notes, style preferences and wishlist. The private data directory holds the last successful result in `notes-profile.json`, which stays available when the model is unreachable. The server merges this history in memory and leaves `fit.json` untouched.
+
+Product reads with a profile include a style check. Explicit brand rules can suggest a size when stronger measurement evidence is missing. Unconfirmed purchases are excluded from sizing. Fit checks receive build notes and same-brand history. The Considering panel lists the wishlist: **Add** reads a linked product and **Find it** searches for one. Wishlist links are never fetched automatically.
+
 ## Trying an outfit
 
 - Select a silhouette, color, pattern, size and cut. Use the garment, face or reset buttons to change framing. Drag to orbit, scroll or pinch to zoom, and right-drag or two-finger drag to pan.
@@ -66,6 +74,35 @@ The demo listens on loopback. For a personal instance, set `FITTING_ROOM_DATA` t
 The server fetches only public internet addresses on standard ports, so a pasted link cannot reach this machine or the local network. `/api/image` proxies listing photos for color sampling under the same rule. Fit-check photos are sent to the model provider for analysis and are not stored by the server.
 
 The private service optionally supports `FITTING_ROOM_TAILSCALE=1` on Linux. It also binds to the Tailscale IPv4 address and allows devices from the same Tailscale user at startup. Restart the service after devices change. This is a personal development setup. Before offering a public service, add user isolation, authentication, upload and deletion policies, and a general avatar creation workflow. Review redistribution rights for assets and dependencies before release.
+
+## Running in Docker
+
+The `Dockerfile` builds only the server and public assets. Nothing private is baked into the image: mount the private data directory and the model login at runtime. A personal compose service looks like this:
+
+```yaml
+services:
+  fitting-room:
+    build: .
+    image: fitting-room:local
+    restart: unless-stopped
+    network_mode: host # keeps the loopback/Tailscale binding and host checks
+    user: '1000:1000' # the user that owns the data dir and Codex login
+    environment:
+      - HOME=/home/you
+      - PORT=8764
+      - FITTING_ROOM_DATA=/home/you/.local/share/fitting-room
+      - FITTING_ROOM_TAILSCALE=1 # optional
+      - FITTING_ROOM_CODEX=/home/you/.codex/packages/standalone/current/bin/codex
+    volumes:
+      - /home/you/.local/share/fitting-room:/home/you/.local/share/fitting-room
+      - /home/you/.codex:/home/you/.codex # Codex CLI and its login; it refreshes tokens
+      - /usr/bin/tailscale:/usr/bin/tailscale:ro # only with FITTING_ROOM_TAILSCALE
+      - /run/tailscale/tailscaled.sock:/run/tailscale/tailscaled.sock
+    tmpfs:
+      - /tmp
+```
+
+Mount `.codex` at the same absolute path as on the host because the standalone Codex install links to its release by absolute path. Clothing notes, if any, go in the mounted data directory's `notes/` folder.
 
 ## Development
 

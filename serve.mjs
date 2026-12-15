@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { existsSync } from 'node:fs';
+import { createNotes, mergeProfile, fitContext, notesLabel } from './notes.mjs';
+import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -16,6 +17,7 @@ const avatar = personal ? resolve(personal, 'portrait.glb') : 'public/mannequin.
 const profile = personal && resolve(personal, 'fit.json');
 if (!existsSync(avatar)) throw new Error('Missing avatar: ' + avatar);
 
+const notes = await createNotes(personal);
 const files = {
   '/': 'public/index.html',
   '/viewer.js': 'public/viewer.js',
@@ -64,12 +66,11 @@ function serve(req, res) {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (personal) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  if (path === '/profile') {
+  const refresh = path === '/api/notes' && req.method === 'POST' && notes;
+  if (path === '/profile' || refresh) {
     if (req.headers['x-studio'] !== '1') return res.writeHead(404).end();
     res.setHeader('Cache-Control', 'no-store');
-    if (!profile || !existsSync(profile)) return res.writeHead(204).end();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return createReadStream(profile).pipe(res);
+    return sendProfile(res, refresh);
   }
   if (path === '/api/product' && req.method === 'POST') {
     if (req.headers['x-studio'] !== '1') return res.writeHead(404).end();
@@ -92,6 +93,20 @@ function serve(req, res) {
     'Cache-Control': personal && path === '/portrait.glb' ? 'no-store' : 'private, no-cache',
   });
   createReadStream(file).pipe(res);
+}
+async function sendProfile(res, refresh) {
+  const status = refresh ? await notes.refresh() : undefined;
+  try {
+    const base = profile && existsSync(profile) ? JSON.parse(readFileSync(profile, 'utf8')) : null;
+    if (!base && !notes) return res.writeHead(204).end();
+    const data = notes?.profile ? mergeProfile(base || {}, notes.profile, notesLabel) : base;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({ ...data, notesEnabled: !!notes, notesPending: !!notes?.pending, notesLabel, status }),
+    );
+  } catch {
+    res.writeHead(500).end();
+  }
 }
 function readBody(req, limit = 200_000) {
   return new Promise((resolve, reject) => {
@@ -148,7 +163,12 @@ async function productRoute(req, res) {
     if (mode) {
       send({ step: `Asking ${who} to read the sizing and fit details` });
       try {
-        const ai = await ask(product.digest);
+        if (notes && !notes.profile && notes.pending) {
+          send({ step: 'Reading your fit profile' });
+          await notes.pending;
+        }
+        const ai = await ask(product.digest, notes?.profile);
+        if (ai?.style) product.style = ai.style;
         merge(product, ai);
         product.ai = mode;
         // One follow-up: open the size guide the model pointed to.
@@ -196,7 +216,9 @@ async function fitRoute(req, res) {
     });
     if (!images.length) throw new FetchError('Add at least one photo.');
     send({ step: 'Astra is studying how the garment sits on you' });
-    const result = await fitCheck({ photos: images, context });
+    if (notes && !notes.profile) await notes.pending;
+    const prior = notes?.profile && fitContext(notes.profile, context?.garment?.brand);
+    const result = await fitCheck({ photos: images, context: { ...context, prior } });
     send({ result });
   } catch (e) {
     send({

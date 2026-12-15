@@ -41,14 +41,18 @@ document.querySelectorAll('[data-icon]').forEach((el) => {
   el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
   if (el.title) el.setAttribute('aria-label', el.title);
 });
-const profile = (await fetch('/profile', { headers: { 'X-Studio': '1' } })
-  .then((r) => (r.status === 200 ? r.json() : null))
-  .catch(() => null)) ?? {
+const profile = {
   items: [],
   baseline: ['Sample top', 'Sample pants', 'Sample shoes'],
   notes: Array(3).fill('Try a size, then compare the store chart with your measurements.'),
   shorts: 'Compare waist and length with a pair you like.',
 };
+Object.assign(
+  profile,
+  await fetch('/profile', { headers: { 'X-Studio': '1' } })
+    .then((r) => (r.status === 200 ? r.json() : null))
+    .catch(() => null),
+);
 const styles = [
   'Knit polo',
   'Crewneck',
@@ -121,7 +125,7 @@ function toast(s) {
   toastId = setTimeout(() => ($('toast').hidden = true), 3100);
 }
 const localKey = 'studio-tryons-v1';
-const fitCount = profile.items.length;
+let fitCount = profile.items.length;
 const records = JSON.parse(localStorage.getItem(localKey) || '[]');
 profile.items.push(...records);
 function recordFit() {
@@ -195,14 +199,85 @@ function useRef(i) {
   render();
   toast('Similar silhouette applied · colors are approximate');
 }
+// Saved numeric references predate sync: keep local offsets relative to the original history.
+function saveReference(item) {
+  const base = profile.baseCount ?? fitCount;
+  const ref = item.ref;
+  if (ref == null || ref < base) return { ...item };
+  if (ref >= fitCount) return { ...item, ref: base + ref - fitCount };
+  return { ...item, ref: undefined, notesRef: profile.items[ref].slice(1, 3) };
+}
+function restoreReference({ notesRef, ...item }) {
+  const base = profile.baseCount ?? fitCount;
+  if (notesRef) {
+    const index = profile.items.findIndex((row) => row[1] === notesRef[0] && row[2] === notesRef[1]);
+    item.ref = index < 0 ? undefined : index;
+  } else if (item.ref >= base) item.ref += fitCount - base;
+  return item;
+}
+const label = () => profile.notesLabel || 'your notes';
+let syncing = false,
+  syncMessage = '';
+function syncAge() {
+  const minutes = Math.floor((Date.now() - Date.parse(profile.notesTimestamp)) / 60000);
+  if (!Number.isFinite(minutes)) return 'Not synced from ' + label() + ' yet';
+  const age =
+    minutes < 1
+      ? 'just now'
+      : minutes < 60
+        ? minutes + ' min ago'
+        : minutes < 1440
+          ? Math.floor(minutes / 60) + ' h ago'
+          : Math.floor(minutes / 1440) + ' d ago';
+  return 'Synced from ' + label() + ' ' + age;
+}
+async function refreshNotes(button) {
+  syncing = true;
+  syncMessage = '';
+  if ($('notesStatus')) $('notesStatus').textContent = syncAge();
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Syncing…';
+  }
+  try {
+    const response = await fetch('/api/notes', { method: 'POST', headers: { 'X-Studio': '1' } });
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (data.items) {
+      const active = [...look, ...(anchor || [])].map(saveReference);
+
+      fitCount = data.items.length;
+      Object.assign(profile, data);
+      profile.items.push(...records);
+      [...look, ...(anchor || [])].forEach((item, i) => {
+        item.ref = restoreReference(active[i]).ref;
+      });
+      render();
+    }
+    syncMessage = {
+      updated: 'Profile updated',
+      unchanged: 'Already up to date',
+      cached: 'Notes unavailable · using cached profile',
+      unavailable: 'Notes unavailable',
+    }[data.status];
+  } catch {
+    syncMessage = 'Could not refresh notes.';
+  } finally {
+    syncing = false;
+    if (modal.open && $('notesRefresh')) openFit();
+  }
+}
+if (profile.notesPending) refreshNotes();
 function openFit() {
   popup(
     'My fit',
     `<p>${profile.source ? clean(profile.source) + ' fit history and your local try-ons.' : 'Record a try-on to start your fit history.'} Exact results apply only to that item and size. Try uses a similar silhouette.</p>
     <div class="notice">${['Tops', 'Pants', 'Shoes'].map((n, i) => `<h3>${n} · ${clean(profile.baseline[i])}</h3><p>${clean(profile.notes[i])}</p>`).join('')}<p>${clean(profile.shorts)}</p></div>
-    <div class="segments" id="filter">${['Tops', 'Bottoms', 'Shoes'].map((n, i) => `<button>${n}</button>`).join('')}</div><div id="history"></div>
+    ${profile.notesEnabled ? `<button class="outline wide" id="notesRefresh" ${syncing ? 'disabled' : ''}>${syncing ? 'Syncing…' : 'Refresh from ' + clean(label())}</button><p id="notesStatus" role="status">${syncAge()}${syncMessage ? ' · ' + syncMessage : ''}</p>` : ''}
+    <div class="segments" id="filter">${['Tops', 'Bottoms', 'Shoes', ...(profile.items.some((r) => r[0] === 12) ? ['Other'] : [])].map((n) => `<button>${n}</button>`).join('')}</div><div id="history"></div>
     <div class="pair"><button id="mybody" class="outline wide">My measurements</button><button id="measure" class="primary wide">Check a size chart</button></div>`,
   );
+  if ($('notesRefresh')) $('notesRefresh').onclick = (e) => refreshNotes(e.currentTarget);
   function list(g) {
     [...$('filter').children].forEach((el, i) => {
       el.classList.toggle('on', g === i);
@@ -212,8 +287,8 @@ function openFit() {
       .map(([id, brand, name, size, verdict, note], i) =>
         brand && Math.floor(id / 4) === g
           ? `
-      <div class="row">${thumb(id)}<div class="grow"><strong>${clean(brand)} · ${clean(size)}</strong><div>${clean(name)}</div><small>${clean(verdict)} · ${clean(note)}</small>${i >= fitCount ? `<button class="link" data-forget="${i}">Delete local note</button>` : ''}</div>
-      <button class="outline" data-ref="${i}">Try</button></div>`
+      <div class="row">${g === 3 ? '' : thumb(id)}<div class="grow"><strong>${clean(brand)} · ${clean(size)}</strong><div>${clean(name)}</div><small>${clean(verdict)} · ${clean(note)}</small>${i >= fitCount ? `<button class="link" data-forget="${i}">Delete local note</button>` : ''}</div>
+      ${g === 3 ? '' : `<button class="outline" data-ref="${i}">Try</button>`}</div>`
           : '',
       )
       .join('');
@@ -234,6 +309,7 @@ function openFit() {
     $('history')
       .querySelectorAll('[data-ref]')
       .forEach((b) => (b.onclick = () => useRef(+b.dataset.ref)));
+    $('measure').disabled = g === 3;
     $('measure').onclick = () => {
       group = g;
       render();
@@ -469,6 +545,13 @@ function suggest(p, id) {
     pref: refs().pref || 'regular',
     favorite: favoriteFor(id),
     history: profile.items,
+    brandRules: profile.brand_rules,
+    baseline: {
+      tops: profile.baseline[0],
+      pants: profile.baseline[1],
+      shorts: profile.sizes?.shorts,
+      shoes: profile.baseline[2],
+    },
     learned: learnedEase(checks, body),
   });
 }
@@ -642,6 +725,19 @@ function bodyInputs(keys, container, onChange) {
       }),
   );
 }
+function styleCheck({ match, summary, flags = [] }) {
+  const badge = { good: 'good', mixed: 'meh', poor: 'bad' }[match];
+  const chips = flags
+    .slice()
+    .sort((a, b) => Number(b.tone === 'risk') - Number(a.tone === 'risk'))
+    .slice(0, 5)
+    .map((f) => {
+      const [tone, marker] =
+        f.tone === 'risk' ? ['meh', '⚠ '] : f.tone === 'good' ? ['good', '✓ '] : ['muted', ''];
+      return `<span class="chip ${tone}">${marker}${clean(f.kind)} · ${clean(f.note)}</span>`;
+    });
+  return `<section class="stylecheck"><strong>Style</strong> <span class="chip ${badge}">${clean(match)}</span><p title="${clean(summary)}">${clean(summary)}</p><div class="chips">${chips.join('')}</div></section>`;
+}
 function fitCard(p, getId) {
   const id = getId(),
     g = groupOf(id);
@@ -658,6 +754,7 @@ function fitCard(p, getId) {
     ${r.reasons.length ? `<ul class="reasons">${r.reasons.map((n) => `<li>${clean(n)}</li>`).join('')}</ul>` : ''}
     ${r.method ? `<small>Based on ${clean(r.method)}${checks.length ? ` · ${checks.length} fit check${checks.length > 1 ? 's' : ''}` : ''}${p.sources?.length ? ' · read from ' + clean(p.sources.join(', ')) : ''}</small>` : ''}
     ${p.charts.map((c) => `<details><summary>${c.kind === 'body' ? 'Body size chart' : 'Garment measurements'} · inches${c.generic ? ' · generic' : ''}</summary>${chartTable(c, r.size, getId())}</details>`).join('')}
+    ${p.style ? styleCheck(p.style) : ''}
     ${p.fitNotes?.length ? `<details><summary>Fit notes from the listing</summary><ul class="reasons">${p.fitNotes.map((n) => `<li>${clean(n)}</li>`).join('')}</ul></details>` : ''}`;
     $('apply').textContent = r.preview ? 'Try on in ' + r.preview : 'Try on';
   };
@@ -666,7 +763,7 @@ function fitCard(p, getId) {
     box.dataset.group = g;
     bodyInputs(needs[g].concat(g === 2 ? ['footWidth'] : []), box, draw);
   }
-  if (suggest(p, id).missing.length) $('bodybox').open = true;
+  $('bodybox').open = !suggest(p, id).size;
   draw();
 }
 
@@ -757,24 +854,53 @@ function openMeasurements(after) {
 }
 
 async function openShortlist() {
+  const wishlist = (profile.wishlist || []).filter((w) => w.brand?.trim() || /^https?:\/\//i.test(w.url));
   const list = (await shelf('getAll', undefined, 'products')).sort((a, b) => b.updatedAt - a.updatedAt);
   popup(
     'Considering',
-    list.length
+    (list.length
       ? `<p>Pieces you have checked. Size suggestions update as your measurements and fit checks change.</p>` +
-          list
-            .map((p, i) => {
-              const r = suggest(p, p.shape ?? 2);
-              const src = p.pic || (p.images?.[0] ? proxy(p.images[0]) : '');
-              return `<div class="row">${src ? `<img class="itempic" src="${src}" alt="">` : thumb(p.shape ?? 2)}<div class="grow"><strong>${clean(p.name || 'Product')}</strong>
+        list
+          .map((p, i) => {
+            const r = suggest(p, p.shape ?? 2);
+            const src = p.pic || (p.images?.[0] ? proxy(p.images[0]) : '');
+            return `<div class="row">${src ? `<img class="itempic" src="${src}" alt="">` : thumb(p.shape ?? 2)}<div class="grow"><strong>${clean(p.name || 'Product')}</strong>
             <small>${clean([p.brand, price(p), hostOf(p.url)].filter((x, j, a) => x && a.indexOf(x) === j).join(' · '))}</small>
             <small>${r.size ? `Your size <b>${clean(r.size)}</b> · ${confText[r.confidence].toLowerCase()}` : r.missing.length ? 'Add measurements for a size' : 'No size chart found'}</small>
             <div class="links"><button class="link" data-try="${i}">Try on</button><a class="link" href="${clean(p.url)}" target="_blank" rel="noreferrer">Listing ↗</a><button class="link" data-refetch="${i}">Refresh</button></div></div>
             <button class="circle" title="Remove" data-drop="${i}">${icon('close')}</button></div>`;
+          })
+          .join('')
+      : '<p>Paste a product link in the sidebar, or anywhere on this page, to check a piece before you buy it.</p>') +
+      (wishlist.length
+        ? '<h3>Wishlist from ' +
+          clean(label()) +
+          '</h3>' +
+          wishlist
+            .map((w, i) => {
+              const search = 'https://www.google.com/search?q=' + encodeURIComponent(w.brand + ' ' + w.name);
+              const action = /^https?:\/\//i.test(w.url)
+                ? `<button class="outline" data-wish="${i}">Add</button>`
+                : `<a class="link find" href="${search}" target="_blank" rel="noopener noreferrer">Find it ↗</a>`;
+              return `<div class="row" ${i >= 5 ? 'hidden data-extra' : ''}><div class="grow"><strong>${clean([w.brand, w.name].filter(Boolean).join(' · '))}</strong><small>${clean([w.size_hint, w.note].filter(Boolean).join(' · '))}</small></div>${action}</div>`;
             })
-            .join('')
-      : '<p>Paste a product link in the sidebar, or anywhere on this page, to check a piece before you buy it.</p>',
+            .join('') +
+          (wishlist.length > 5
+            ? `<button class="outline wide" id="showWishes" aria-expanded="false">Show all ${wishlist.length}</button>`
+            : '')
+        : ''),
   );
+  if ($('showWishes'))
+    $('showWishes').onclick = ({ currentTarget: button }) => {
+      const expanded = button.getAttribute('aria-expanded') === 'true';
+      body.querySelectorAll('[data-extra]').forEach((row) => (row.hidden = expanded));
+      button.setAttribute('aria-expanded', String(!expanded));
+      button.textContent = expanded ? 'Show all ' + wishlist.length : 'Show less';
+    };
+  body.querySelectorAll('[data-wish]').forEach((b) => {
+    const url = wishlist[b.dataset.wish].url;
+    b.onclick = () => fetchProduct(url);
+  });
   body
     .querySelectorAll('[data-try]')
     .forEach((b) => (b.onclick = () => importPhoto(null, list[b.dataset.try])));
@@ -1409,7 +1535,12 @@ $('save').onclick = async () => {
       .getContext('2d')
       .drawImage(snap, snap.width - w + (w - width) / 2, 0, width, snap.height, 0, 0, 170, 220);
     try {
-      await shelf('put', { id: Date.now(), name: $('lookname').value, look, pic: compact(canvas, 170, 220) });
+      await shelf('put', {
+        id: Date.now(),
+        name: $('lookname').value,
+        look: look.map(saveReference),
+        pic: compact(canvas, 170, 220),
+      });
       await refresh();
       modal.close();
       toast('Look saved');
@@ -1441,14 +1572,14 @@ $('saved').onclick = async () => {
     (b) =>
       (b.onclick = () => {
         anchor = null;
-        setLook(list[b.dataset.load].look);
+        setLook(list[b.dataset.load].look.map(restoreReference));
         modal.close();
       }),
   );
   body.querySelectorAll('[data-compare]').forEach(
     (b) =>
       (b.onclick = () => {
-        anchor = list[b.dataset.compare].look;
+        anchor = list[b.dataset.compare].look.map(restoreReference);
         update();
         modal.close();
         toast('Saved look on the left · current on the right');

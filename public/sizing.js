@@ -317,6 +317,8 @@ export function recommend({
   pref = 'regular',
   favorite = null,
   history = [],
+  brandRules = [],
+  baseline = [],
   learned = {},
 }) {
   const group = groupOf(id);
@@ -325,12 +327,19 @@ export function recommend({
   const reasons = [];
   const missing = needs[group].slice(0, 1).filter((k) => !(body[k] > 0));
   const bias = noteBias(product.fitNotes);
-  const brand = String(product.brand || '').toLowerCase();
-  const past = brand
-    ? history.filter(
-        (r) => r && r[1] && groupOf(r[0]) === group && brand.includes(String(r[1]).toLowerCase()),
-      )
-    : [];
+  const normalize = (value) =>
+    String(value || '')
+      .toLowerCase()
+      .replace(/\s/g, '')
+      .replaceAll('×', 'x');
+  const brand = normalize(product.brand);
+  const category = (shape) => (shape === 7 ? 'shorts' : ['tops', 'pants', 'shoes'][groupOf(shape)]);
+  const matches = (r) => brand && normalize(r.brand) === brand && r.category === category(id);
+  const rules = brandRules.filter(matches);
+  const past = history.filter(
+    (r) => r && matches({ brand: r[1], category: category(r[0]) }) && normalize(r[4]) !== 'unconfirmed',
+  );
+  for (const r of rules) reasons.push(`${r.brand} · ${r.confidence} confidence: ${r.rule}`);
   const result = {
     reasons,
     missing,
@@ -349,7 +358,9 @@ export function recommend({
       : null;
     for (const r of past) {
       const same = result.size && String(r[3]).toLowerCase() === String(result.size).toLowerCase();
-      reasons.push(`Your history: ${r[1]} ${r[2]} in ${r[3]} · ${r[4]}${same ? ' (same size)' : ''}`);
+      reasons.push(
+        `Your history: ${r[1]} ${r[2]} ${r[3] && r[3] !== 'Unknown' ? 'in ' + r[3] : '(size unknown)'} · ${r[4]}${same ? ' (same size)' : ''}`,
+      );
     }
     if (bias > 0) reasons.push('The listing says it runs small or suggests sizing up.');
     if (bias < 0) reasons.push('The listing says it runs large or suggests sizing down.');
@@ -479,13 +490,66 @@ export function recommend({
     );
     return finish(best.size, { method: 'foot length', confidence: 'medium' });
   }
-  // 3. Past fit with this brand
-  const good = past.filter((r) => r[4] === 'Fits well').pop();
-  if (good) {
-    reasons.unshift(`You recorded ${good[1]} ${good[3]} as fitting well.`);
-    const exists =
-      !sizes.length || sizes.some((s) => String(s).toLowerCase() === String(good[3]).toLowerCase());
-    if (exists) return finish(good[3], { method: 'fit history', confidence: 'medium' });
+  // An exact try-on can override a general rule. A single other style cannot.
+  const labels = sizes.length ? sizes : (bodyChart || garmentChart)?.rows.map((r) => r.size) || [];
+  const pants = (s) => normalize(s).match(/^w?(\d{2})(?:(?:x|\/|l)(\d{2}))?$/);
+  const available = (size) => {
+    if (!size || normalize(size) === 'unknown') return null;
+    if (!labels.length) return size;
+    const exact = labels.find((s) => normalize(s) === normalize(size));
+    if (exact) return exact;
+    if (group === 1 && id !== 7) {
+      const parts = pants(size);
+      if (!parts) return null;
+      const sameWaist = labels.filter((s) => pants(s)?.[1] === parts[1]);
+      return sameWaist.find((s) => pants(s)[2] === parts[2]) || sameWaist.find((s) => !pants(s)[2]);
+    }
+    const key = previewSize(size, id);
+    return key && labels.find((s) => previewSize(s, id) === key);
+  };
+  const good = past.filter((r) => ['fitswell', 'liked'].includes(normalize(r[4])) && available(r[3]));
+  const exact = good.findLast((r) => r[2] && normalize(r[2]) === normalize(product.name));
+  if (exact) return finish(available(exact[3]), { method: 'fit history', confidence: 'medium' });
+  const rule = rules.find((r) => available(r.size));
+  if (rule) return finish(available(rule.size), { method: 'brand rule', confidence: rule.confidence });
+  if (
+    new Set(good.map((r) => normalize(r[2]))).size >= 2 &&
+    new Set(good.map((r) => normalize(r[3]))).size === 1
+  )
+    return finish(available(good[0][3]), { method: 'fit history', confidence: 'medium' });
+  const usual = baseline[category(id)] ?? (id === 7 ? null : baseline[group]);
+  if (missing.length && usual) {
+    const candidates = usual.split(/\s*[-–—]\s*/).map((label) => {
+      if (group === 1 && id !== 7) {
+        const pair = label.split(',')[0].trim();
+        return pants(pair) ? pair : previewSize(pair, 0);
+      }
+      return previewSize(label, id);
+    });
+    const [size, alternate = null] = [...new Set(candidates.map(available).filter(Boolean))];
+    if (size) {
+      const key = missing[0],
+        field = bodyFields[key].toLowerCase();
+      reasons.unshift(
+        `Your usual ${category(id)} size is ${usual}. Add your ${field} for a ${charts.length ? 'chart-based pick' : 'closer estimate'}.`,
+      );
+      if (garmentChart && alternate) {
+        const col = garmentChart.columns.findIndex((c) => c.key === key);
+        const value = (label) => garmentChart.rows.find((r) => available(r.size) === label)?.values[col]?.[0];
+        const a = value(size),
+          b = value(alternate);
+        if (a && b)
+          reasons.splice(
+            1,
+            0,
+            `${alternate} measures ${fmt(b)} in at the ${field} vs ${fmt(a)} in for ${size}.`,
+          );
+      }
+      const inseam = group === 1 && pants(candidates[0])?.[2];
+      const suggestion = finish(size, { method: 'usual size', alternate });
+      if (inseam && !body.inseam) suggestion.preview = previewSize(size, id, inseam);
+      return suggestion;
+    }
   }
   // 4. Generic chart for letter sizes
   const g = genericChart(group);
