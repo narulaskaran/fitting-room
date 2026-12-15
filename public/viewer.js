@@ -33,6 +33,40 @@ const shadowTexture = new T.CanvasTexture(shadow);
 const clayMat = new T.MeshStandardMaterial({ color: 0xcdbfb1, roughness: 0.85, side: T.DoubleSide });
 const blank = new T.Texture();
 
+// Body proportions as multipliers on the base model, applied to the body and
+// everything worn on it. Bands follow typical adult proportions of height.
+let shape = { height: 1, shoulders: 1, chest: 1, waist: 1, hip: 1 },
+  shapeKey = '',
+  figure = null;
+function widthAt(t) {
+  const { hip, waist, chest, shoulders } = shape;
+  const pts = [
+    [0.05, 1],
+    [0.28, 1 + (hip - 1) * 0.35],
+    [0.46, 1 + (hip - 1) * 0.8],
+    [0.52, hip],
+    [0.62, waist],
+    [0.72, chest],
+    [0.8, shoulders],
+    [0.86, 1],
+  ];
+  if (t <= pts[0][0]) return 1;
+  for (let i = 1; i < pts.length; i++)
+    if (t <= pts[i][0]) {
+      const [t0, a] = pts[i - 1],
+        [t1, b] = pts[i];
+      const k = T.MathUtils.smoothstep(t, t0, t1);
+      return a + (b - a) * k;
+    }
+  return 1;
+}
+function warp(x, y, z, out) {
+  if (!figure) return out.set(x, y, z);
+  const f = widthAt(y / figure.height);
+  return out.set(x * f, y * shape.height, figure.z + (z - figure.z) * f);
+}
+const point = new T.Vector3();
+
 function fabric(original, group) {
   const mat = original.clone();
   mat.roughness = 0.95;
@@ -119,8 +153,9 @@ function studio() {
       const base = group < 0 ? { mat: o.material } : fabric(o.material, group);
       if (base.mat.map) base.mat.map.anisotropy = 4;
       let positions;
+      o.geometry = o.geometry.clone();
+      const orig = o.geometry.attributes.position.array.slice();
       if (/^(Crewneck|Sleeve|Trousers)/.test(name)) {
-        o.geometry = o.geometry.clone();
         // The exporter groups the two triangle windings into separate
         // halves. Put both triangles of each quad next to one another so a
         // cropped sleeve or shorts hem always ends on a complete row.
@@ -133,8 +168,12 @@ function studio() {
         }
         positions = o.geometry.attributes.position.array.slice();
       }
-      meshes.push({ o, name, group, ...base, positions });
+      meshes.push({ o, name, group, ...base, positions, orig });
     });
+    if (!figure) {
+      const box = new T.Box3().setFromObject(obj);
+      figure = { height: box.max.y || 1.75, z: (box.min.z + box.max.z) / 2 };
+    }
     scene.add(obj);
   }
   const tiles = [{}, {}, {}];
@@ -158,8 +197,19 @@ function studio() {
     const polo = [0, 3].includes(look[0].id),
       short = look[0].id >= 2,
       shorts = look[1].id === 7;
-    for (const { o, name, group, mat, uniforms: u, positions } of meshes) {
+    for (const { o, name, group, mat, uniforms: u, positions, orig } of meshes) {
       o.material = clay ? clayMat : mat;
+      if (!positions && o.userData.shapeState !== shapeKey) {
+        o.userData.shapeState = shapeKey;
+        const attr = o.geometry.attributes.position;
+        for (let j = 0; j < orig.length; j += 3) {
+          warp(orig[j], orig[j + 1], orig[j + 2], point);
+          attr.setXYZ(j / 3, point.x, point.y, point.z);
+        }
+        attr.needsUpdate = true;
+        o.geometry.computeVertexNormals();
+        o.geometry.computeBoundingSphere();
+      }
       if (/^(Collar|Placket|Button)/.test(name)) o.visible = polo;
       if (name.startsWith('Leg')) o.visible = shorts;
       if (name.startsWith('Forearm')) o.visible = short;
@@ -175,7 +225,7 @@ function studio() {
       u.tile.value = tiles[group].tex || blank;
       u.pitch.value = (item.scale || 10) * 0.01;
       if (!positions) continue;
-      const geometryState = [item.id, item.size, item.cut, item.length, ...ratios[group]].join('/');
+      const geometryState = [item.id, item.size, item.cut, item.length, shapeKey, ...ratios[group]].join('/');
       if (o.userData.geometryState === geometryState) continue;
       o.userData.geometryState = geometryState;
       const geo = o.geometry,
@@ -230,10 +280,12 @@ function studio() {
           z += (z + 0.023) * amount * f * 0.84;
           if (!shorts) y -= hem * smooth(row, 824, 1148);
         }
-        attr.setXYZ(j / 3, x, y, z);
+        warp(x, y, z, point);
+        attr.setXYZ(j / 3, point.x, point.y, point.z);
       }
       attr.needsUpdate = true;
       geo.computeVertexNormals();
+      geo.computeBoundingSphere();
     }
     dirty = true;
   }
@@ -250,6 +302,12 @@ export function show(a, b) {
     resize();
   }
 }
+export function reshape(next) {
+  shape = { ...shape, ...next };
+  shapeKey = Object.values(shape).join('/');
+  if (looks.length) show(...looks);
+}
+export const isDemo = () => figure?.demo;
 export function rotate(on) {
   orbit.autoRotate = on;
   $('spin').setAttribute('aria-pressed', on);
@@ -335,6 +393,7 @@ export const ready = Promise.all(
   .then((models) => {
     for (const room of rooms)
       for (const model of models) room.add(model.scene, !!models[0].scene.getObjectByName('Mannequin'));
+    figure.demo = !!models[0].scene.getObjectByName('Mannequin');
     if (looks.length) show(...looks);
     $('loading').hidden = true;
   })

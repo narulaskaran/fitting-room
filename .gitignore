@@ -3,6 +3,7 @@ build/
 .venv/
 __pycache__/
 .env*
+!.env.example
 *.log
 # Local fitting inputs, model exports and captures
 private/
@@ -20,3 +21,6 @@ profile.json
 face.txt
 shape.txt
 projection.txt
+
+*.db
+*.db-*
