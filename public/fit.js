@@ -1,3 +1,4 @@
+import { refs as readRefs, storeRefs } from './storage.js';
 // Comparisons use only user-entered dimensions. All stored lengths are inches.
 export const fields = [
   [
@@ -47,7 +48,7 @@ export function measured(item, group) {
   const c = item.chart;
   if (!c) return {};
   const names = fields[group][c.mode];
-  const refs = JSON.parse(localStorage.getItem('measurements-v1') || '{}');
+  const refs = readRefs();
   const source = refs[c.mode ? 'body' : 'favorite' + item.id] || {};
   const targets = names.map((n) => source[n]);
   const rows = c.rows[c.mode];
@@ -123,7 +124,7 @@ export function chart(item, group, ui) {
       )
       .map((name) => ({ name, values: [] }));
   }
-  const refs = JSON.parse(localStorage.getItem('measurements-v1') || '{}');
+  const refs = readRefs();
   const key = () => (chart.mode ? 'body' : 'favorite' + item.id);
   const factor = () => (chart.unit === 'cm' ? 2.54 : 1);
   const show = (x) => (x ? Number((x * factor()).toFixed(2)) : '');
@@ -157,7 +158,7 @@ export function chart(item, group, ui) {
       )
       .join('')}
     <button id="addrow" class="link">+ Add size</button><div id="results" class="notice"></div>
-    <small>Measurements stay in this browser. Save the look to keep its chart. The model is an approximate preview.</small><button id="keep" class="wide primary">Keep comparison</button>`;
+    <small>Save the look to keep its chart. The model is an approximate preview.</small><button id="keep" class="wide primary">Keep comparison</button>`;
     body.querySelector('#bodymode').onclick = () => {
       chart.mode = 1;
       draw();
@@ -200,7 +201,7 @@ export function chart(item, group, ui) {
         }),
     );
     body.querySelector('#keep').onclick = () => {
-      localStorage.setItem('measurements-v1', JSON.stringify(refs));
+      storeRefs(refs);
       item.chart = chart;
       save();
     };

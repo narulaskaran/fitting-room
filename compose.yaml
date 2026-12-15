@@ -1,0 +1,22 @@
+services:
+  fitting-room:
+    build: .
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${FITTING_ROOM_PORT:-8764}:8764'
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FITTING_ROOM_DATA: /data
+    volumes:
+      - fitting-room-data:/data
+    tmpfs:
+      - /tmp
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+
+volumes:
+  fitting-room-data:
