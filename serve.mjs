@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { openStore, InvalidRecord } from './store.mjs';
 import { resolve } from 'node:path';
 import { createNotes, mergeProfile, fitContext, notesLabel } from './notes.mjs';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -14,6 +15,7 @@ const port = Number(process.env.PORT || 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
 const personal = process.env.FITTING_ROOM_DATA && resolve(process.env.FITTING_ROOM_DATA);
 if (personal) mkdirSync(resolve(personal, 'notes'), { recursive: true, mode: 0o700 });
+const store = personal && openStore(personal);
 const portrait = personal && resolve(personal, 'portrait.glb');
 const avatar = portrait && existsSync(portrait) ? portrait : 'public/mannequin.glb';
 const profile = personal && resolve(personal, 'fit.json');
@@ -25,7 +27,7 @@ const files = {
   '/viewer.js': 'public/viewer.js',
   '/portrait.glb': avatar,
   ...Object.fromEntries(
-    ['studio.css', 'app.js', 'fit.js', 'sizing.js', 'variants.glb', 'wardrobe.png'].map((p) => [
+    ['studio.css', 'storage.js', 'app.js', 'fit.js', 'sizing.js', 'variants.glb', 'wardrobe.png'].map((p) => [
       '/' + p,
       'public/' + p,
     ]),
@@ -92,6 +94,8 @@ function serve(req, res) {
     if (req.headers['x-studio'] !== '1') return res.writeHead(404).end();
     return fitRoute(req, res);
   }
+  if (store && path.startsWith('/api/store/') && req.headers['x-studio'] === '1')
+    return storeRoute(req, res, path);
   if (path === '/api/image') return imageRoute(req, res);
   if (path === '/api/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -99,6 +103,7 @@ function serve(req, res) {
     return res.end(
       JSON.stringify({
         ai,
+        store: !!store,
         message: ai
           ? undefined
           : 'Basic reading only. No model configured. Sign in to Codex or set ANTHROPIC_API_KEY.',
@@ -113,6 +118,35 @@ function serve(req, res) {
     'Cache-Control': personal && path === '/portrait.glb' ? 'no-store' : 'private, no-cache',
   });
   createReadStream(file).pipe(res);
+}
+async function storeRoute(req, res, path) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'application/json');
+  try {
+    if (path === '/api/store/import' && req.method === 'POST') {
+      store.importMany(JSON.parse(await readBody(req, 20 * 1024 * 1024)));
+      return res.writeHead(204).end();
+    }
+    const [collection, key, ...extra] = path.slice('/api/store/'.length).split('/');
+    if (extra.length) return res.writeHead(404).end();
+    if (req.method === 'GET' && key === undefined) return res.end(JSON.stringify(store.list(collection)));
+    if (key !== undefined) {
+      const id = decodeURIComponent(key);
+      if (req.method === 'PUT') {
+        const row = JSON.parse(await readBody(req, 4 * 1024 * 1024));
+        return res.end(JSON.stringify(store.put(collection, id, row?.data, row?.updated)));
+      }
+      if (req.method === 'DELETE') {
+        store.remove(collection, id);
+        return res.writeHead(204).end();
+      }
+    }
+    res.writeHead(404).end();
+  } catch (error) {
+    const invalid =
+      error instanceof InvalidRecord || error instanceof SyntaxError || error instanceof URIError;
+    res.writeHead(error instanceof FetchError ? 413 : invalid ? 400 : 500).end();
+  }
 }
 async function sendProfile(res, refresh) {
   const status = refresh ? await notes.refresh() : undefined;
@@ -139,7 +173,7 @@ function readBody(req, limit = 200_000) {
       size += c.length;
       if (size > limit) {
         reject(new FetchError('Request too large'));
-        req.destroy();
+        chunks.length = 0;
       } else chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));

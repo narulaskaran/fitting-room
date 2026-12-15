@@ -9,7 +9,7 @@ RUN npm ci --omit=dev \
   && npm i -g "@openai/codex@${CODEX_VERSION}" \
   && npm cache clean --force \
   && install -d -m 0700 -o node -g node /data /data/codex
-COPY serve.mjs product.mjs agent.mjs notes.mjs ./
+COPY serve.mjs product.mjs agent.mjs notes.mjs store.mjs ./
 COPY public ./public
 ENV NODE_ENV=production PORT=8764 FITTING_ROOM_HOST=0.0.0.0 CODEX_HOME=/data/codex
 USER node

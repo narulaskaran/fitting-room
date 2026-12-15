@@ -1,3 +1,14 @@
+import {
+  initialize,
+  shelf,
+  refs,
+  storeRefs,
+  savedShape,
+  storeShape,
+  saveTryon,
+  removeSaved,
+  tryonIds,
+} from './storage.js';
 import { show, frame, capture, ready, reshape, isDemo } from './viewer.js';
 import { clean, advice, labels, chart, measured } from './fit.js';
 import {
@@ -120,20 +131,28 @@ modal.addEventListener('click', (e) => {
 });
 function toast(s) {
   clearTimeout(toastId);
+  (modal.open ? modal : document.body).append($('toast'));
   $('toast').textContent = s;
   $('toast').hidden = false;
   toastId = setTimeout(() => ($('toast').hidden = true), 3100);
 }
-const localKey = 'studio-tryons-v1';
 let fitCount = profile.items.length;
-const records = JSON.parse(localStorage.getItem(localKey) || '[]');
+let status, records;
+try {
+  status = await (await fetch('/api/status')).json();
+  records = await initialize(status.store, profile.baseCount ?? fitCount, toast);
+} catch (error) {
+  $('toast').textContent = 'Could not load the studio. Reload to retry.';
+  $('toast').hidden = false;
+  throw error;
+}
 profile.items.push(...records);
 function recordFit() {
   const item = look[group];
   popup(
     'Record a try-on',
     `<form id="log">
-    <p>Only record pieces you have actually tried. Your notes stay in this browser and appear in My fit.</p>
+    <p>Only record pieces you have actually tried. Your notes appear in My fit.</p>
     <label>Brand<input required id="brand" maxlength="42" placeholder="Brand" value="${clean(item.product?.brand || '')}"></label>
     <label>Product or style<input required id="model" maxlength="80" value="${clean(item.product?.name || item.name || '')}"></label>
     <div class="pair"><label>Size<select id="worn">${options(labels(item.id, item.size), item.size)}</select></label>
@@ -157,7 +176,7 @@ function recordFit() {
       ['Solid', 'Stripe', 'Check'].includes(item.pattern) ? item.pattern : 'Solid',
     ];
     records.push(record);
-    localStorage.setItem(localKey, JSON.stringify(records));
+    saveTryon(records, records.length - 1);
     profile.items.push(record);
     item.ref = profile.items.length - 1;
     item.name = record[1] + ' ' + record[2];
@@ -204,12 +223,16 @@ function saveReference(item) {
   const base = profile.baseCount ?? fitCount;
   const ref = item.ref;
   if (ref == null || ref < base) return { ...item };
+  if (tryonIds[ref - fitCount]) return { ...item, ref: undefined, tryonRef: tryonIds[ref - fitCount] };
   if (ref >= fitCount) return { ...item, ref: base + ref - fitCount };
   return { ...item, ref: undefined, notesRef: profile.items[ref].slice(1, 3) };
 }
-function restoreReference({ notesRef, ...item }) {
+function restoreReference({ notesRef, tryonRef, ...item }) {
   const base = profile.baseCount ?? fitCount;
-  if (notesRef) {
+  if (tryonRef) {
+    const index = tryonIds.indexOf(tryonRef);
+    item.ref = index < 0 ? undefined : fitCount + index;
+  } else if (notesRef) {
     const index = profile.items.findIndex((row) => row[1] === notesRef[0] && row[2] === notesRef[1]);
     item.ref = index < 0 ? undefined : index;
   } else if (item.ref >= base) item.ref += fitCount - base;
@@ -271,7 +294,7 @@ if (profile.notesPending) refreshNotes();
 function openFit() {
   popup(
     'My fit',
-    `<p>${profile.source ? clean(profile.source) + ' fit history and your local try-ons.' : 'Record a try-on to start your fit history.'} Exact results apply only to that item and size. Try uses a similar silhouette.</p>
+    `<p>${profile.source ? clean(profile.source) + ' fit history and your try-ons.' : 'Record a try-on to start your fit history.'} Exact results apply only to that item and size. Try uses a similar silhouette.</p>
     <div class="notice">${['Tops', 'Pants', 'Shoes'].map((n, i) => `<h3>${n} · ${clean(profile.baseline[i])}</h3><p>${clean(profile.notes[i])}</p>`).join('')}<p>${clean(profile.shorts)}</p></div>
     ${profile.notesEnabled ? `<button class="outline wide" id="notesRefresh" ${syncing ? 'disabled' : ''}>${syncing ? 'Reading…' : 'Re-read notes'}</button><p id="notesStatus" role="status">${syncAge()}${syncMessage ? ' · ' + syncMessage : ''}</p>` : ''}
     <div class="segments" id="filter">${['Tops', 'Bottoms', 'Shoes', ...(profile.items.some((r) => r[0] === 12) ? ['Other'] : [])].map((n) => `<button>${n}</button>`).join('')}</div><div id="history"></div>
@@ -287,7 +310,7 @@ function openFit() {
       .map(([id, brand, name, size, verdict, note], i) =>
         brand && Math.floor(id / 4) === g
           ? `
-      <div class="row">${g === 3 ? '' : thumb(id)}<div class="grow"><strong>${clean(brand)} · ${clean(size)}</strong><div>${clean(name)}</div><small>${clean(verdict)} · ${clean(note)}</small>${i >= fitCount ? `<button class="link" data-forget="${i}">Delete local note</button>` : ''}</div>
+      <div class="row">${g === 3 ? '' : thumb(id)}<div class="grow"><strong>${clean(brand)} · ${clean(size)}</strong><div>${clean(name)}</div><small>${clean(verdict)} · ${clean(note)}</small>${i >= fitCount ? `<button class="link" data-forget="${i}">Delete note</button>` : ''}</div>
       ${g === 3 ? '' : `<button class="outline" data-ref="${i}">Try</button>`}</div>`
           : '',
       )
@@ -297,11 +320,11 @@ function openFit() {
       .forEach(
         (b) =>
           (b.onclick = () => {
-            if (!confirm('Delete this local fit record?')) return;
+            if (!confirm('Delete this fit record?')) return;
             const i = +b.dataset.forget;
             // Tombstones preserve references from previously saved looks.
             records[i - fitCount] = profile.items[i] = [];
-            localStorage.setItem(localKey, JSON.stringify(records));
+            saveTryon(records, i - fitCount);
             list(g);
             render();
           }),
@@ -510,10 +533,6 @@ const hostOf = (u) => {
     return u;
   }
 };
-const refsKey = 'measurements-v1',
-  shapeKey = 'body-shape-v1';
-const refs = () => JSON.parse(localStorage.getItem(refsKey) || '{}');
-const storeRefs = (r) => localStorage.setItem(refsKey, JSON.stringify(r));
 const fmt = (n) => String(Math.round(n * 10) / 10);
 let checks = [];
 function entered() {
@@ -557,10 +576,9 @@ function suggest(p, id) {
 }
 
 // Body proportions for the 3D model
-const savedShape = () => JSON.parse(localStorage.getItem(shapeKey) || 'null');
 function setShape(shape, source) {
   const s = cleanShape(shape);
-  localStorage.setItem(shapeKey, JSON.stringify({ shape: s, source, at: Date.now() }));
+  storeShape({ shape: s, source, at: Date.now() });
   reshape(s);
 }
 async function shapeFromMeasurements() {
@@ -619,9 +637,12 @@ async function fetchProduct(url, text) {
   if (token !== fetchToken) return;
   const watching = modal.open && $('steps') === steps;
   if (product) {
-    await keepProduct(product).catch(() => {});
+    const saved = await keepProduct(product).then(
+      () => true,
+      () => false,
+    );
     if (watching) importPhoto(null, product);
-    else toast('Saved to Considering · ' + (product.name || hostOf(url)));
+    else if (saved) toast('Saved to Considering · ' + (product.name || hostOf(url)));
     $('link').value = '';
   } else if (watching) {
     body.innerHTML = `<p class="warn">${clean(error || 'Nothing useful was found on that page.')}</p>
@@ -650,16 +671,13 @@ $('link').addEventListener('paste', (e) => {
   $('link').value = t;
   fetchProduct(t);
 });
-fetch('/api/status')
-  .then((r) => r.json())
-  .then(({ ai, message }) => {
-    const who = ai && { codex: 'Codex', claude: 'Claude', api: 'Claude' }[ai.mode];
-    $('aistatus').textContent = ai
-      ? `${who} reads size charts and fit notes · ${ai.model} · ${ai.effort} effort`
-      : message;
-  })
-  .catch(() => {});
-
+{
+  const { ai, message } = status;
+  const who = ai && { codex: 'Codex', claude: 'Claude', api: 'Claude' }[ai.mode];
+  $('aistatus').textContent = ai
+    ? `${who} reads size charts and fit notes · ${ai.model} · ${ai.effort} effort`
+    : message;
+}
 async function keepProduct(p, extra = {}) {
   const old = await shelf('get', p.url, 'products').catch(() => null);
   const { warnings, ...rest } = p;
@@ -674,7 +692,10 @@ async function keepProduct(p, extra = {}) {
       updatedAt: Date.now(),
     },
     'products',
-  );
+  ).catch((error) => {
+    toast('Could not save to Considering.');
+    throw error;
+  });
   refresh();
 }
 
@@ -838,7 +859,7 @@ function openMeasurements(after) {
     (b) =>
       (b.onclick = async () => {
         if (!confirm('Delete this fit check? Its estimates will no longer be used.')) return;
-        await shelf('delete', +b.dataset.check, 'fitchecks');
+        if (!(await removeSaved(+b.dataset.check, 'fitchecks'))) return;
         checks = await shelf('getAll', undefined, 'fitchecks');
         openMeasurements(after);
         render();
@@ -908,7 +929,7 @@ async function openShortlist() {
   body.querySelectorAll('[data-drop]').forEach(
     (b) =>
       (b.onclick = async () => {
-        await shelf('delete', list[b.dataset.drop].url, 'products');
+        if (!(await removeSaved(list[b.dataset.drop].url, 'products'))) return;
         await refresh();
         openShortlist();
       }),
@@ -983,7 +1004,7 @@ async function openFitCheck() {
       <label>How does it feel?<select id="fitfeel">${options(['No comment', 'Comfortable', 'Tight', 'Loose', 'Too short', 'Too long'], 'No comment')}</select></label></div>
       <label>Notes · optional<input id="fitnote" maxlength="200" placeholder="Snug across the back when reaching…"></label>
       <small id="fitknown"></small>
-      <small>Photos are sent to the configured model for this analysis. They are kept only in this browser.</small>
+      <small>Photos are sent to the configured model for this analysis. Saved fit checks include small thumbnails.</small>
       <button class="primary wide" id="analyze">Analyze fit</button>
     </form>`,
   );
@@ -1162,7 +1183,7 @@ function showFitResult(check) {
       'Solid',
     ];
     records.push(record);
-    localStorage.setItem(localKey, JSON.stringify(records));
+    saveTryon(records, records.length - 1);
     profile.items.push(record);
     modal.close();
     render();
@@ -1172,8 +1193,8 @@ function showFitResult(check) {
         : 'Saved · size suggestions are updated',
     );
   };
-  $('keepcheck').onclick = () => save(true);
-  $('keepnoshape').onclick = () => save(false);
+  $('keepcheck').onclick = () => save(true).catch(() => toast('Could not save fit check.'));
+  $('keepnoshape').onclick = () => save(false).catch(() => toast('Could not save fit check.'));
 }
 $('fitcheck').onclick = () => openFitCheck();
 
@@ -1483,30 +1504,11 @@ document.addEventListener('paste', (e) => {
   fetchProduct(text);
 });
 
-const db = new Promise((res, rej) => {
-  const open = indexedDB.open('fitting-room', 3);
-  open.onupgradeneeded = () => {
-    const d = open.result;
-    if (!d.objectStoreNames.contains('looks')) d.createObjectStore('looks', { keyPath: 'id' });
-    if (!d.objectStoreNames.contains('products')) d.createObjectStore('products', { keyPath: 'url' });
-    if (!d.objectStoreNames.contains('fitchecks')) d.createObjectStore('fitchecks', { keyPath: 'id' });
-  };
-  open.onsuccess = () => res(open.result);
-  open.onerror = () => rej(open.error);
-});
-async function shelf(method, arg, name = 'looks') {
-  const store = (await db).transaction(name, 'readwrite');
-  const request = store.objectStore(name)[method](arg);
-  return new Promise((res, rej) => {
-    store.oncomplete = () => res(request.result);
-    store.onabort = () => rej(store.error);
-  });
-}
 const refresh = async () => {
   $('count').textContent = await shelf('count');
   $('pcount').textContent = await shelf('count', undefined, 'products');
 };
-refresh().catch(() => toast('Storage unavailable. Saved looks require browser storage.'));
+refresh().catch(() => toast('Storage unavailable.'));
 shelf('getAll', undefined, 'fitchecks')
   .then((all) => {
     checks = all;
@@ -1518,7 +1520,7 @@ $('save').onclick = async () => {
   popup(
     'Save look',
     `<form id="saveform"><label>Look name<input id="lookname" required maxlength="70" value="${clean(look[0].name || styles[look[0].id])} + ${clean(styles[look[1].id])}"></label>
-  <small>Saved on this browser, including size charts and sampled fabrics. In comparison mode, the right outfit is saved.</small><button class="wide primary">Save look</button></form>`,
+  <small>Includes size charts and sampled fabrics. In comparison mode, the right outfit is saved.</small><button class="wide primary">Save look</button></form>`,
   );
   $('lookname').select();
   $('saveform').onsubmit = async (e) => {
@@ -1544,7 +1546,7 @@ $('save').onclick = async () => {
       toast('Look saved');
     } catch {
       modal.close();
-      toast('Could not save. Check browser storage.');
+      toast('Could not save.');
     }
   };
 };
@@ -1564,7 +1566,7 @@ $('saved').onclick = async () => {
   <button title="Delete" class="circle" data-delete="${i}">${icon('close')}</button></div>`,
           )
           .join('')
-      : '<p>Try an outfit, then use Save look to keep it on this device.</p>',
+      : '<p>Try an outfit, then use Save look to keep it here.</p>',
   );
   body.querySelectorAll('[data-load]').forEach(
     (b) =>
@@ -1587,7 +1589,7 @@ $('saved').onclick = async () => {
     (b) =>
       (b.onclick = async () => {
         if (confirm('Delete this saved look?')) {
-          await shelf('delete', list[b.dataset.delete].id);
+          if (!(await removeSaved(list[b.dataset.delete].id))) return;
           await refresh();
           $('saved').click();
         }
