@@ -53,7 +53,7 @@ export async function createNotes(dir) {
       current = next;
       return 'updated';
     } catch (e) {
-      console.warn('Notes sync unavailable', e.code || e.name);
+      if (e.code !== 'ENOENT') console.warn('Notes sync unavailable', e.code || e.name);
       return current ? 'cached' : 'unavailable';
     }
   }

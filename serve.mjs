@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { createNotes, mergeProfile, fitContext, notesLabel } from './notes.mjs';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -13,7 +13,9 @@ process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const port = Number(process.env.PORT || 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
 const personal = process.env.FITTING_ROOM_DATA && resolve(process.env.FITTING_ROOM_DATA);
-const avatar = personal ? resolve(personal, 'portrait.glb') : 'public/mannequin.glb';
+if (personal) mkdirSync(resolve(personal, 'notes'), { recursive: true, mode: 0o700 });
+const portrait = personal && resolve(personal, 'portrait.glb');
+const avatar = portrait && existsSync(portrait) ? portrait : 'public/mannequin.glb';
 const profile = personal && resolve(personal, 'fit.json');
 if (!existsSync(avatar)) throw new Error('Missing avatar: ' + avatar);
 
@@ -39,11 +41,12 @@ const files = {
     ].map((path) => ['/' + path, 'node_modules/three/examples/jsm/' + path]),
   ),
 };
-// The demo always runs on loopback. The private service can additionally
-// listen on Tailscale, restricted to devices belonging to the same user.
-const ips = ['127.0.0.1'];
-const allowed = new Set(ips);
-if (personal && process.env.FITTING_ROOM_TAILSCALE === '1') {
+// Tailscale always uses separate, source-restricted listeners, even in the image.
+const tailscale = personal && process.env.FITTING_ROOM_TAILSCALE === '1';
+const bind = tailscale ? '127.0.0.1' : process.env.FITTING_ROOM_HOST || '127.0.0.1';
+const ips = [bind];
+const allowed = new Set(['127.0.0.1', '::1']);
+if (tailscale) {
   const { Self, Peer } = JSON.parse(execFileSync('tailscale', ['status', '--json'], { timeout: 5000 }));
   const local = (networkInterfaces().tailscale0 || []).find((i) => i.family === 'IPv4');
   if (!Self.UserID || !local) throw new Error('Waiting for Tailscale');
@@ -52,7 +55,15 @@ if (personal && process.env.FITTING_ROOM_TAILSCALE === '1') {
     if (peer.UserID === Self.UserID) peer.TailscaleIPs.forEach((ip) => allowed.add(ip));
   }
 }
-const hosts = new Set([...ips, 'localhost'].map((ip) => ip + ':' + port));
+const hosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+if (tailscale) hosts.add(ips[1] + ':' + port);
+for (const entry of (process.env.FITTING_ROOM_ALLOWED_HOSTS || '').split(',')) {
+  if (entry.trim()) hosts.add(entry.trim().toLowerCase());
+}
+function allowedHost(header = '') {
+  const host = header.toLowerCase();
+  return hosts.has(host) || hosts.has(host.replace(/:\d{1,5}$/, ''));
+}
 const mime = {
   css: 'text/css',
   png: 'image/png',
@@ -62,7 +73,8 @@ const mime = {
 };
 function serve(req, res) {
   const path = req.url.split('?')[0];
-  if (!hosts.has(req.headers.host) || !allowed.has(req.socket.remoteAddress)) return res.writeHead(403).end();
+  if (!allowedHost(req.headers.host) || (bind !== '0.0.0.0' && !allowed.has(req.socket.remoteAddress)))
+    return res.writeHead(403).end();
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (personal) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -83,7 +95,15 @@ function serve(req, res) {
   if (path === '/api/image') return imageRoute(req, res);
   if (path === '/api/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ ai: describe() }));
+    const ai = describe();
+    return res.end(
+      JSON.stringify({
+        ai,
+        message: ai
+          ? undefined
+          : 'Basic reading only. No model configured. Sign in to Codex or set ANTHROPIC_API_KEY.',
+      }),
+    );
   }
   if (!Object.hasOwn(files, path)) return res.writeHead(404).end();
   const file = files[path];
@@ -98,7 +118,10 @@ async function sendProfile(res, refresh) {
   const status = refresh ? await notes.refresh() : undefined;
   try {
     const base = profile && existsSync(profile) ? JSON.parse(readFileSync(profile, 'utf8')) : null;
-    if (!base && !notes) return res.writeHead(204).end();
+    if (!base && !notes?.profile && !notes?.pending && !refresh) {
+      if (notes) res.setHeader('X-Notes-Enabled', '1');
+      return res.writeHead(204).end();
+    }
     const data = notes?.profile ? mergeProfile(base || {}, notes.profile, notesLabel) : base;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
@@ -159,7 +182,7 @@ async function productRoute(req, res) {
     const { url, text } = JSON.parse(await readBody(req));
     const product = await readProduct(url, { text, onStep: (step) => send({ step }) });
     const mode = backend();
-    const who = { codex: 'Astra', claude: 'Claude', api: 'Claude' }[mode];
+    const who = { codex: 'Codex', claude: 'Claude', api: 'Claude' }[mode];
     if (mode) {
       send({ step: `Asking ${who} to read the sizing and fit details` });
       try {
@@ -202,7 +225,7 @@ async function productRoute(req, res) {
   res.end();
 }
 
-// Photos of the owner wearing a garment go to the model and are not stored here.
+// Fit photos go to the model and are not stored here.
 async function fitRoute(req, res) {
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
   const send = (o) => res.write(JSON.stringify(o) + '\n');
@@ -215,7 +238,7 @@ async function fitRoute(req, res) {
       return { type: m[1].toLowerCase(), data: Buffer.from(m[2], 'base64') };
     });
     if (!images.length) throw new FetchError('Add at least one photo.');
-    send({ step: 'Astra is studying how the garment sits on you' });
+    send({ step: 'The model is studying how the garment sits on you' });
     if (notes && !notes.profile) await notes.pending;
     const prior = notes?.profile && fitContext(notes.profile, context?.garment?.brand);
     const result = await fitCheck({ photos: images, context: { ...context, prior } });
