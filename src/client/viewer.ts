@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BodyShape, LookItem } from '../shared/types.js';
 import { byId } from './dom.js';
+import { faceOffset, previewShape } from '../shared/weight.js';
 import { measured } from './fit.js';
 
 const stage = byId('viewport');
@@ -46,12 +47,14 @@ interface FigureMeta {
 // Body proportions as multipliers on the base model, applied to the body and
 // everything worn on it. Bands follow typical adult proportions of height.
 let shape: BodyShape = { height: 1, shoulders: 1, chest: 1, waist: 1, hip: 1 };
+let baseShape = shape;
+let weightRatio = 1;
 let shapeKey = '';
 let figure: FigureMeta | null = null;
 
-function widthAt(t: number): number {
+function widthBands(): ReadonlyArray<readonly [number, number]> {
   const { hip, waist, chest, shoulders } = shape;
-  const pts: ReadonlyArray<readonly [number, number]> = [
+  return [
     [0.05, 1],
     [0.28, 1 + (hip - 1) * 0.35],
     [0.46, 1 + (hip - 1) * 0.8],
@@ -61,7 +64,12 @@ function widthAt(t: number): number {
     [0.8, shoulders],
     [0.86, 1],
   ];
-  if (t <= pts[0][0]) return 1;
+}
+let bands = widthBands();
+
+function widthAt(t: number): number {
+  const pts = bands;
+  if (t <= pts[0][0] || t >= pts[pts.length - 1][0]) return 1;
   for (let i = 1; i < pts.length; i++) {
     if (t <= pts[i][0]) {
       const [t0, a] = pts[i - 1];
@@ -73,10 +81,12 @@ function widthAt(t: number): number {
   return 1;
 }
 
-function warp(x: number, y: number, z: number, out: T.Vector3): T.Vector3 {
+function warp(x: number, y: number, z: number, originY: number, out: T.Vector3): T.Vector3 {
   if (!figure) return out.set(x, y, z);
-  const f = widthAt(y / figure.height);
-  return out.set(x * f, y * shape.height, figure.z + (z - figure.z) * f);
+  // GLB vertices are relative to a translated node, with the floor at world Y = 0.
+  const worldY = y + originY;
+  const f = widthAt(worldY / figure.height);
+  return out.set(x * f, worldY * shape.height - originY, figure.z + (z - figure.z) * f);
 }
 
 const point = new T.Vector3();
@@ -150,11 +160,47 @@ interface MeshEntry {
   uniforms?: FabricUniforms;
   positions?: Float32Array;
   orig: Float32Array;
+  originY: number;
 }
 
 interface TileSlot {
   url?: string;
   tex?: T.Texture | null;
+}
+
+// Bake a relative morph once so dragging the slider only changes a GPU
+// influence. Keep the imported normals (including smoothing) at neutral.
+function addFaceMorph(mesh: T.Mesh, neck: boolean): void {
+  const geo = mesh.geometry;
+  geo.computeBoundingBox();
+  const box = geo.boundingBox!;
+  const size = box.getSize(new T.Vector3());
+  const center = box.getCenter(new T.Vector3());
+  const pos = geo.getAttribute('position');
+  const offset = new T.BufferAttribute(new Float32Array(pos.count * 3), 3);
+  const posed = pos.clone();
+  for (let i = 0; i < pos.count; i++) {
+    const [dx, dy, dz] = faceOffset(
+      (pos.getX(i) - center.x) * 2 / size.x,
+      (pos.getY(i) - box.min.y) / size.y,
+      (pos.getZ(i) - box.min.z) / size.z,
+      neck,
+    );
+    offset.setXYZ(i, dx * size.x / 2, dy * size.y, dz * size.z);
+    posed.setXYZ(i, pos.getX(i) + offset.getX(i), pos.getY(i) + offset.getY(i), pos.getZ(i) + offset.getZ(i));
+  }
+  const scratch = new T.BufferGeometry().setIndex(geo.index);
+  scratch.setAttribute('position', pos);
+  scratch.computeVertexNormals();
+  const neutral = scratch.getAttribute('normal').clone();
+  scratch.setAttribute('position', posed);
+  scratch.computeVertexNormals();
+  const normals = scratch.getAttribute('normal') as T.BufferAttribute;
+  for (let i = 0; i < normals.array.length; i++) normals.array[i] -= neutral.array[i];
+  geo.morphTargetsRelative = true;
+  geo.morphAttributes.position = [offset];
+  geo.morphAttributes.normal = [normals];
+  mesh.updateMorphTargets();
 }
 
 function studio() {
@@ -181,6 +227,7 @@ function studio() {
 
   function add(model: T.Object3D, demo: boolean): void {
     const obj = model.clone();
+    obj.updateMatrixWorld(true);
     obj.traverse((node) => {
       if (!(node instanceof T.Mesh)) return;
       const o = node;
@@ -201,6 +248,7 @@ function studio() {
 
       let positions: Float32Array | undefined;
       o.geometry = o.geometry.clone();
+      if (/^(Portrait|Mannequin|Neck)/.test(name)) addFaceMorph(o, name === 'Neck');
       const orig = (o.geometry.attributes.position.array as Float32Array).slice();
       if (/^(Crewneck|Sleeve|Trousers)/.test(name)) {
         // The exporter groups the two triangle windings into separate
@@ -215,7 +263,7 @@ function studio() {
         }
         positions = (o.geometry.attributes.position.array as Float32Array).slice();
       }
-      meshes.push({ o, name, group, ...base, positions, orig });
+      meshes.push({ o, name, group, ...base, positions, orig, originY: o.matrixWorld.elements[13] });
     });
     if (!figure) {
       const box = new T.Box3().setFromObject(obj);
@@ -248,17 +296,26 @@ function studio() {
     const shortSleeve = look[0].id >= 2;
     const shorts = look[1].id === 7;
 
-    for (const { o, name, group, mat, uniforms: u, positions, orig } of meshes) {
+    for (const { o, name, group, mat, uniforms: u, positions, orig, originY } of meshes) {
       o.material = clay ? clayMat : mat;
-      if (!positions && o.userData.shapeState !== shapeKey) {
-        o.userData.shapeState = shapeKey;
+      if (o.morphTargetInfluences) {
+        o.morphTargetInfluences[0] = T.MathUtils.clamp((weightRatio - 1) * 4, -1, 1);
+      }
+      const rigidHead = /^(Portrait|Ear|Mannequin)/.test(name);
+      const state = rigidHead ? shape.height : shapeKey;
+      if (!positions && o.userData.shapeState !== state) {
+        o.userData.shapeState = state;
         const attr = o.geometry.attributes.position;
         for (let j = 0; j < orig.length; j += 3) {
-          warp(orig[j], orig[j + 1], orig[j + 2], point);
+          if (rigidHead) {
+            point.set(orig[j], (orig[j + 1] + originY) * shape.height - originY, orig[j + 2]);
+          } else {
+            warp(orig[j], orig[j + 1], orig[j + 2], originY, point);
+          }
           attr.setXYZ(j / 3, point.x, point.y, point.z);
         }
         attr.needsUpdate = true;
-        o.geometry.computeVertexNormals();
+        if (!rigidHead) o.geometry.computeVertexNormals();
         o.geometry.computeBoundingSphere();
       }
       if (/^(Collar|Placket|Button)/.test(name)) o.visible = polo;
@@ -337,7 +394,7 @@ function studio() {
           z += (z + 0.023) * amount * f * 0.84;
           if (!shorts) y -= hem * smooth(row, 824, 1148);
         }
-        warp(x, y, z, point);
+        warp(x, y, z, originY, point);
         attr.setXYZ(j / 3, point.x, point.y, point.z);
       }
       attr.needsUpdate = true;
@@ -364,9 +421,16 @@ export function show(a: LookItem[], b: LookItem[] | null = null): void {
 }
 
 export function reshape(next: Partial<BodyShape>): void {
-  shape = { ...shape, ...next };
+  baseShape = { ...baseShape, ...next };
+  shape = previewShape(baseShape, 1, weightRatio);
+  bands = widthBands();
   shapeKey = Object.values(shape).join('/');
   if (looks) show(looks[0], looks[1]);
+}
+
+export function previewWeight(ratio: number): void {
+  weightRatio = ratio;
+  reshape({});
 }
 
 export const isDemo = (): boolean => Boolean(figure?.demo);
@@ -376,22 +440,29 @@ export function rotate(on: boolean): void {
   byId('spin').setAttribute('aria-pressed', String(on));
 }
 
-export function frame(view: 'full' | 'top' | 'bottom' | 'face' = 'full'): void {
+type View = 'full' | 'top' | 'bottom' | 'face' | 'profile';
+let activeView: View = 'full';
+export function frame(view: View = 'full'): void {
+  activeView = view;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-weight-view]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.weightView === view));
+  }
+  const closeUp = view === 'face' || view === 'profile';
   rotate(false);
   const [height, dist] =
     view === 'top'
       ? [1.29, 2.38]
       : view === 'bottom'
         ? [0.53, 2.8]
-        : view === 'face'
-          ? [1.57, 1.27]
+        : closeUp
+          ? [((figure?.height ?? 1.75) - 0.128) * shape.height, 0.76]
           : [0.856, distance];
+  const radius = Math.max(dist, (closeUp ? 0.58 : 1.39) / camera.aspect);
   orbit.target.set(0, height, 0);
-  camera.position.set(
-    0,
-    height + 0.067 * dist,
-    Math.max(dist, (view === 'face' ? 0.61 : 1.39) / camera.aspect),
-  );
+  if (view === 'profile') {
+    orbit.target.z = 0.02;
+    camera.position.set(radius, height, orbit.target.z);
+  } else camera.position.set(0, height + (closeUp ? 0 : 0.067 * dist), radius);
   orbit.update();
   dirty = true;
 }
@@ -404,7 +475,7 @@ function resize(): void {
   camera.aspect = w / h / (doubleView ? 2 : 1);
   camera.updateProjectionMatrix();
   distance = Math.max(4.36, 1.43 / camera.aspect);
-  frame();
+  frame(activeView);
 }
 
 new ResizeObserver(resize).observe(stage);

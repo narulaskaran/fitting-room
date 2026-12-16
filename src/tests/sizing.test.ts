@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { faceOffset, previewShape } from '../shared/weight.js';
 import { fitContext, mergeProfile } from '../server/notes.js';
 import { checkUrl, decode, extractListing, isPublicAddress, readProduct, tables, tableToChart, textCharts } from '../server/product.js';
 import {
@@ -377,4 +378,39 @@ test('exact fit, rule and consistent brand history take precedence over usual si
   assert.equal(recommend(input).size, 'M');
   input.history!.pop();
   assert.equal(recommend(input).size, 'XS');
+});
+
+
+test('weight preview is relative, bounded and preserves the saved shape and height', () => {
+  const base = Object.freeze({ height: 1.05, shoulders: 1.02, chest: 1, waist: 0.96, hip: 1 });
+  assert.deepEqual(previewShape(base, 100, 100), base);
+  assert.deepEqual(previewShape(base, 0, 100), base);
+  assert.deepEqual(previewShape(base, 100, NaN), base);
+  const larger = previewShape(base, 100, 125);
+  const smaller = previewShape(base, 100, 75);
+  assert.equal(larger.height, base.height);
+  assert.equal(smaller.height, base.height);
+  for (const key of ['shoulders', 'chest', 'waist', 'hip'] as const) {
+    assert.ok(smaller[key] < base[key] && base[key] < larger[key]);
+  }
+  assert.deepEqual(previewShape(base, 100, 300), larger);
+  assert.deepEqual(previewShape(base, 100, 1), smaller);
+  assert.deepEqual(previewShape(base, 80, 100), larger);
+});
+
+test('face preview leaves the upper head, nose, smile and neck base fixed', () => {
+  for (const [x, y, z] of [[0.8, 0.6, 0.8], [0, 0.4, 1], [0.3, 0.27, 0.89], [0.9, 0.3, 0.2]]) {
+    assert.ok(faceOffset(x, y, z).every((d) => d === 0));
+  }
+  assert.ok(faceOffset(0.8, 0, 0.8, true).every((d) => d === 0));
+});
+
+test('facial volume is symmetric with distinct cheek, jaw and neck motion', () => {
+  for (const y of [0.3, 0.15]) {
+    const [dx, dy, dz] = faceOffset(0.75, y, 0.8);
+    assert.ok(dx > 0 && dz > 0);
+    assert.deepEqual(faceOffset(-0.75, y, 0.8), [-dx, dy, dz]);
+  }
+  assert.ok(faceOffset(0, 0.05, 0.72)[1] < 0);
+  assert.ok(faceOffset(0, 0.6, 1, true)[2] > 0);
 });
