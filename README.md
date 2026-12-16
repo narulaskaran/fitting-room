@@ -53,7 +53,7 @@ npm test
 npm start
 ```
 
-Open [the demo](http://127.0.0.1:4173/). Set `PORT` to run another instance. Browser changes appear after refreshing the page. Restart Node after server changes. Python is only needed for model generation.
+Open [the demo](http://127.0.0.1:4173/). Set `PORT` to run another instance. Run `npm run build` after TypeScript edits, then refresh the browser (and restart Node after server changes). Python is only needed for model generation.
 
 ## Checking a product before you buy
 
@@ -131,12 +131,13 @@ Node binds to loopback by default. The image sets `FITTING_ROOM_HOST=0.0.0.0` to
 
 ## Development
 
-- `public/app.js` handles the wardrobe, photo sampling, fit log and saved looks.
-- `public/viewer.js` manages Three.js rendering, garment deformation and synchronized comparisons.
-- `public/fit.js` evaluates size charts entered by hand. `public/sizing.js` normalizes extracted charts and computes suggestions, body estimates and learned ease. It runs in both Node and the browser. Run `npm test`.
-- `product.mjs` fetches and parses listings. `agent.mjs` runs the model for page reading and fit checks.
-- `store.mjs` manages the private SQLite database. `public/storage.js` handles browser storage and migration through `/api/store`.
-- `serve.mjs` serves an explicit set of files and the `/api/product`, `/api/fitcheck` and `/api/image` routes, with an optional private profile.
+- `src/shared/types.ts`, `src/shared/html.ts` and `src/shared/sizing.ts` hold shared domain types, formatting helpers and size-chart normalization/recommendations. They run in both Node and the browser. Run `npm test` (builds TypeScript and runs all tests) or `npm run typecheck`.
+- `src/client/app.ts` handles the wardrobe sidebar and top-level studio wiring; `src/client/modals.ts`, `src/client/photos.ts`, `src/client/fitcheck.ts`, `src/client/body.ts` and `src/client/dom.ts` handle modals, photo color sampling, fit checks and measurement inputs.
+- `src/client/viewer.ts` manages Three.js rendering, garment deformation and synchronized comparisons.
+- `src/client/fit.ts` evaluates size charts entered by hand. `src/client/storage.ts` handles browser storage and migration through `/api/store`.
+- `src/server/product.ts` fetches and parses listings. `src/server/agent.ts` runs the model for page reading and fit checks.
+- `src/server/store.ts` manages the private SQLite database. `src/server/notes.ts` hashes and distills clothing notes.
+- `src/server/serve.ts` serves static assets, compiled client modules and the `/api/product`, `/api/fitcheck`, `/api/store`, `/api/notes` and `/api/image` routes, with an optional private profile.
 - `python3 generate.py` rebuilds the generic mannequin. `python3 variants.py` rebuilds the collar, placket, buttons and exposed limbs. Install NumPy, SciPy, Pillow and trimesh for regeneration. The sleeve and shorts draw ranges depend on the garment grid dimensions.
 
 ## Personal reconstruction

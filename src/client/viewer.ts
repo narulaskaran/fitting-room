@@ -1,46 +1,57 @@
-import { measured } from './fit.js';
 import * as T from 'three';
-import { GLTFLoader } from './loaders/GLTFLoader.js';
-import { OrbitControls } from './controls/OrbitControls.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { BodyShape, LookItem } from '../shared/types.js';
+import { byId } from './dom.js';
+import { measured } from './fit.js';
 
-const $ = (id) => document.getElementById(id);
-const stage = $('viewport'),
-  camera = new T.PerspectiveCamera(25, 1, 0.01, 20);
+const stage = byId('viewport');
+const camera = new T.PerspectiveCamera(25, 1, 0.01, 20);
 const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 stage.append(renderer.domElement);
+
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.minDistance = 0.5;
 orbit.maxDistance = 12;
 orbit.minPolarAngle = 0.32;
 orbit.maxPolarAngle = 2.36;
 orbit.autoRotateSpeed = 1.45;
-let dirty = true,
-  double = false,
-  clay = false,
-  distance = 5,
-  lastTime = 0;
+
+let dirty = true;
+let doubleView = false;
+let clay = false;
+let distance = 5;
+let lastTime = 0;
+
 const shadow = document.createElement('canvas');
 shadow.width = shadow.height = 256;
-const ctx = shadow.getContext('2d'),
-  gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+const shadowCtx = shadow.getContext('2d')!;
+const gradient = shadowCtx.createRadialGradient(128, 128, 0, 128, 128, 128);
 gradient.addColorStop(0, '#29241e');
 gradient.addColorStop(0.42, '#29241e88');
 gradient.addColorStop(1, '#29241e00');
-ctx.fillStyle = gradient;
-ctx.fillRect(0, 0, 256, 256);
+shadowCtx.fillStyle = gradient;
+shadowCtx.fillRect(0, 0, 256, 256);
 const shadowTexture = new T.CanvasTexture(shadow);
 const clayMat = new T.MeshStandardMaterial({ color: 0xcdbfb1, roughness: 0.85, side: T.DoubleSide });
 const blank = new T.Texture();
 
+interface FigureMeta {
+  height: number;
+  z: number;
+  demo?: boolean;
+}
+
 // Body proportions as multipliers on the base model, applied to the body and
 // everything worn on it. Bands follow typical adult proportions of height.
-let shape = { height: 1, shoulders: 1, chest: 1, waist: 1, hip: 1 },
-  shapeKey = '',
-  figure = null;
-function widthAt(t) {
+let shape: BodyShape = { height: 1, shoulders: 1, chest: 1, waist: 1, hip: 1 };
+let shapeKey = '';
+let figure: FigureMeta | null = null;
+
+function widthAt(t: number): number {
   const { hip, waist, chest, shoulders } = shape;
-  const pts = [
+  const pts: ReadonlyArray<readonly [number, number]> = [
     [0.05, 1],
     [0.28, 1 + (hip - 1) * 0.35],
     [0.46, 1 + (hip - 1) * 0.8],
@@ -51,26 +62,41 @@ function widthAt(t) {
     [0.86, 1],
   ];
   if (t <= pts[0][0]) return 1;
-  for (let i = 1; i < pts.length; i++)
+  for (let i = 1; i < pts.length; i++) {
     if (t <= pts[i][0]) {
-      const [t0, a] = pts[i - 1],
-        [t1, b] = pts[i];
+      const [t0, a] = pts[i - 1];
+      const [t1, b] = pts[i];
       const k = T.MathUtils.smoothstep(t, t0, t1);
       return a + (b - a) * k;
     }
+  }
   return 1;
 }
-function warp(x, y, z, out) {
+
+function warp(x: number, y: number, z: number, out: T.Vector3): T.Vector3 {
   if (!figure) return out.set(x, y, z);
   const f = widthAt(y / figure.height);
   return out.set(x * f, y * shape.height, figure.z + (z - figure.z) * f);
 }
+
 const point = new T.Vector3();
 
-function fabric(original, group) {
+interface FabricUniforms {
+  tone: { value: T.Color };
+  motif: { value: number };
+  tile: { value: T.Texture };
+  pitch: { value: number };
+  norm: { value: number };
+  part: { value: number };
+}
+
+function fabric(original: T.MeshStandardMaterial, group: number): {
+  mat: T.MeshStandardMaterial;
+  uniforms: FabricUniforms;
+} {
   const mat = original.clone();
   mat.roughness = 0.95;
-  const uniforms = {
+  const uniforms: FabricUniforms = {
     tone: { value: new T.Color() },
     motif: { value: 0 },
     tile: { value: blank },
@@ -115,16 +141,33 @@ function fabric(original, group) {
   };
   return { mat, uniforms };
 }
+
+interface MeshEntry {
+  o: T.Mesh;
+  name: string;
+  group: number;
+  mat: T.Material;
+  uniforms?: FabricUniforms;
+  positions?: Float32Array;
+  orig: Float32Array;
+}
+
+interface TileSlot {
+  url?: string;
+  tex?: T.Texture | null;
+}
+
 function studio() {
-  const scene = new T.Scene(),
-    meshes = [];
-  const key = new T.DirectionalLight(0xfff5ef, 1.05),
-    edge = new T.DirectionalLight(0xf1f6ff, 1.16);
+  const scene = new T.Scene();
+  const meshes: MeshEntry[] = [];
+  const key = new T.DirectionalLight(0xfff5ef, 1.05);
+  const edge = new T.DirectionalLight(0xf1f6ff, 1.16);
   key.position.set(-3, 5, 5);
   edge.position.set(3, 4, -4);
   const fill = new T.HemisphereLight(0xfffcfa, 0xe8e3df, 2.49);
   scene.add(key, edge, fill);
-  function ground(x, z, w, d, opacity) {
+
+  function ground(x: number, z: number, w: number, d: number, opacity: number): void {
     const plane = new T.Mesh(
       new T.PlaneGeometry(w, d),
       new T.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false, opacity }),
@@ -135,11 +178,13 @@ function studio() {
   }
   ground(0, 0.02, 1.15, 0.7, 0.26);
   for (const side of [-1, 1]) ground(side * 0.123, 0.025, 0.22, 0.42, 0.64);
-  function add(model, demo) {
+
+  function add(model: T.Object3D, demo: boolean): void {
     const obj = model.clone();
-    obj.traverse((o) => {
-      if (!o.isMesh) return;
-      const name = o.userData.name || o.name;
+    obj.traverse((node) => {
+      if (!(node instanceof T.Mesh)) return;
+      const o = node;
+      const name: string = o.userData.name || o.name;
       if (demo && /^(Leg|Forearm)/.test(name)) {
         o.material = new T.MeshStandardMaterial({ color: 0xb79e89, roughness: 0.95, side: T.DoubleSide });
       }
@@ -150,23 +195,25 @@ function studio() {
           : /^(Court|Lace|Outsole)/.test(name)
             ? 2
             : -1;
-      const base = group < 0 ? { mat: o.material } : fabric(o.material, group);
-      if (base.mat.map) base.mat.map.anisotropy = 4;
-      let positions;
+      const origMat = o.material as T.MeshStandardMaterial;
+      const base = group < 0 ? { mat: origMat } : fabric(origMat, group);
+      if ('map' in base.mat && base.mat.map) base.mat.map.anisotropy = 4;
+
+      let positions: Float32Array | undefined;
       o.geometry = o.geometry.clone();
-      const orig = o.geometry.attributes.position.array.slice();
+      const orig = (o.geometry.attributes.position.array as Float32Array).slice();
       if (/^(Crewneck|Sleeve|Trousers)/.test(name)) {
         // The exporter groups the two triangle windings into separate
         // halves. Put both triangles of each quad next to one another so a
         // cropped sleeve or shorts hem always ends on a complete row.
-        const idx = o.geometry.index.array,
-          half = idx.length / 2,
-          src = idx.slice();
+        const idx = o.geometry.index!.array as Uint16Array | Uint32Array;
+        const half = idx.length / 2;
+        const src = idx.slice();
         for (let i = 0; i < half; i += 3) {
           idx.set(src.subarray(i, i + 3), 2 * i);
           idx.set(src.subarray(i + half, i + half + 3), 2 * i + 3);
         }
-        positions = o.geometry.attributes.position.array.slice();
+        positions = (o.geometry.attributes.position.array as Float32Array).slice();
       }
       meshes.push({ o, name, group, ...base, positions, orig });
     });
@@ -176,8 +223,10 @@ function studio() {
     }
     scene.add(obj);
   }
-  const tiles = [{}, {}, {}];
-  function update(look) {
+
+  const tiles: TileSlot[] = [{}, {}, {}];
+
+  function update(look: LookItem[]): void {
     fill.intensity = clay ? 1.3 : 2.49;
     key.intensity = clay ? 2.35 : 1.05;
     look.forEach((item, i) => {
@@ -193,10 +242,12 @@ function studio() {
         slot.tex = tex;
       }
     });
+
     const ratios = look.map((item, i) => measured(item, i).relative || []);
-    const polo = [0, 3].includes(look[0].id),
-      short = look[0].id >= 2,
-      shorts = look[1].id === 7;
+    const polo = [0, 3].includes(look[0].id);
+    const shortSleeve = look[0].id >= 2;
+    const shorts = look[1].id === 7;
+
     for (const { o, name, group, mat, uniforms: u, positions, orig } of meshes) {
       o.material = clay ? clayMat : mat;
       if (!positions && o.userData.shapeState !== shapeKey) {
@@ -212,10 +263,11 @@ function studio() {
       }
       if (/^(Collar|Placket|Button)/.test(name)) o.visible = polo;
       if (name.startsWith('Leg')) o.visible = shorts;
-      if (name.startsWith('Forearm')) o.visible = short;
-      if (group < 0) continue;
-      const item = look[group],
-        sole = name.startsWith('Outsole');
+      if (name.startsWith('Forearm')) o.visible = shortSleeve;
+      if (group < 0 || !u) continue;
+
+      const item = look[group];
+      const sole = name.startsWith('Outsole');
       u.tone.value.set(sole ? [0xede7de, 0xad7e4c, 0x252527, 0xede7de][item.id - 8] : item.color);
       u.motif.value =
         /^(Collar|Placket|Outsole|Lace)/.test(name) ||
@@ -225,11 +277,13 @@ function studio() {
       u.tile.value = tiles[group].tex || blank;
       u.pitch.value = (item.scale || 10) * 0.01;
       if (!positions) continue;
+
       const geometryState = [item.id, item.size, item.cut, item.length, shapeKey, ...ratios[group]].join('/');
       if (o.userData.geometryState === geometryState) continue;
       o.userData.geometryState = geometryState;
-      const geo = o.geometry,
-        attr = geo.attributes.position;
+
+      const geo = o.geometry;
+      const attr = geo.attributes.position;
       const sleeve = name.startsWith('Sleeve');
       const fit = item.cut - 1;
       const bias =
@@ -239,42 +293,45 @@ function studio() {
             ? (['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'].indexOf(item.size) - 2) * 0.05
             : (parseFloat(item.size) - 34) * 0.014;
       const [widthDelta, second, third] = ratios[group];
-      const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
-      const ease = clamp(widthDelta ?? fit * 0.065 + (Number.isFinite(bias) ? bias : 0), -0.125, 0.18);
+      const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+      const easeVal = clamp(widthDelta ?? fit * 0.065 + (Number.isFinite(bias) ? bias : 0), -0.125, 0.18);
       const hem =
         group === 0
           ? clamp(third ?? 0, -0.055, 0.075) * 0.54 + (item.length || 0) * 0.006
           : clamp(second ?? (Number(item.size.split('×')[1] || 34) - 34) * 0.011, -0.055, 0.029);
       const smooth = T.MathUtils.smoothstep;
+
       let limit = Infinity;
-      if (sleeve && short) limit = 6 * 64 * 34;
-      if (group === 1 && shorts)
+      if (sleeve && shortSleeve) limit = 6 * 64 * 34;
+      if (group === 1 && shorts) {
         limit = 6 * 80 * (56 + Math.round((item.length || 0) * 2 + clamp(second ?? 0, -0.25, 0.25) * 19));
+      }
       geo.setDrawRange(0, limit);
+
       for (let j = 0; j < positions.length; j += 3) {
-        let x = positions[j],
-          y = positions[j + 1],
-          z = positions[j + 2];
-        const row = -y / 0.0014625 + 162,
-          sign = Math.sign(x);
+        let x = positions[j];
+        let y = positions[j + 1];
+        let z = positions[j + 2];
+        const row = -y / 0.0014625 + 162;
+        const sign = Math.sign(x);
         if (group === 0) {
           if (sleeve) {
             const f = smooth(row, 260, 355) * (1 - smooth(row, 475, 590));
-            const width = short ? Math.max(0.045, ease) : ease;
+            const width = shortSleeve ? Math.max(0.045, easeVal) : easeVal;
             x += (x - sign * 0.202) * width * 1.5 * f;
             z += (z + 0.045) * width * f;
           } else {
             const f = smooth(row, 235, 335) * (1 - 0.75 * smooth(row, 500, 595));
             x *=
               1 +
-              ease * f +
+              easeVal * f +
               clamp(second ?? 0, -0.055, 0.055) * smooth(row, 230, 268) * (1 - smooth(row, 275, 355));
-            z *= 1 + ease * f;
+            z *= 1 + easeVal * f;
             y -= clamp(hem, -0.026, 0.035) * smooth(row, 370, 605);
           }
         } else {
           const f = smooth(row, 690, 842);
-          const leg = clamp(third ?? ease, -0.07, 0.24);
+          const leg = clamp(third ?? easeVal, -0.07, 0.24);
           const amount = (shorts ? Math.max(0.035, leg) : leg) + [0, 0.13, 0.33, 0.07][item.id - 4];
           x += (x - sign * (0.095 + 0.025 * smooth(row, 715, 1050))) * amount * f;
           z += (z + 0.023) * amount * f * 0.84;
@@ -289,30 +346,37 @@ function studio() {
     }
     dirty = true;
   }
+
   return { scene, add, update };
 }
+
 const rooms = [studio(), studio()];
-let looks = [];
-export function show(a, b) {
+let looks: [LookItem[], LookItem[] | null] | null = null;
+
+export function show(a: LookItem[], b: LookItem[] | null = null): void {
   looks = [a, b];
   rooms[0].update(a);
   if (b) rooms[1].update(b);
-  if (double !== Boolean(b)) {
-    double = !!b;
+  if (doubleView !== Boolean(b)) {
+    doubleView = Boolean(b);
     resize();
   }
 }
-export function reshape(next) {
+
+export function reshape(next: Partial<BodyShape>): void {
   shape = { ...shape, ...next };
   shapeKey = Object.values(shape).join('/');
-  if (looks.length) show(...looks);
+  if (looks) show(looks[0], looks[1]);
 }
-export const isDemo = () => figure?.demo;
-export function rotate(on) {
+
+export const isDemo = (): boolean => Boolean(figure?.demo);
+
+export function rotate(on: boolean): void {
   orbit.autoRotate = on;
-  $('spin').setAttribute('aria-pressed', on);
+  byId('spin').setAttribute('aria-pressed', String(on));
 }
-export function frame(view = 'full') {
+
+export function frame(view: 'full' | 'top' | 'bottom' | 'face' = 'full'): void {
   rotate(false);
   const [height, dist] =
     view === 'top'
@@ -331,73 +395,83 @@ export function frame(view = 'full') {
   orbit.update();
   dirty = true;
 }
-function resize() {
-  const w = stage.clientWidth,
-    h = stage.clientHeight;
+
+function resize(): void {
+  const w = stage.clientWidth;
+  const h = stage.clientHeight;
   if (!w || !h) return;
   renderer.setSize(w, h);
-  camera.aspect = w / h / (double ? 2 : 1);
+  camera.aspect = w / h / (doubleView ? 2 : 1);
   camera.updateProjectionMatrix();
   distance = Math.max(4.36, 1.43 / camera.aspect);
   frame();
 }
+
 new ResizeObserver(resize).observe(stage);
 orbit.addEventListener('change', () => (dirty = true));
 orbit.addEventListener('start', () => rotate(false));
-$('spin').onclick = () => rotate(!orbit.autoRotate);
-$('clay').onclick = () => {
+
+byId('spin').onclick = () => rotate(!orbit.autoRotate);
+byId('clay').onclick = () => {
   clay = !clay;
-  $('clay').setAttribute('aria-pressed', clay);
-  show(...looks);
+  byId('clay').setAttribute('aria-pressed', String(clay));
+  if (looks) show(looks[0], looks[1]);
 };
+
 for (const [id, factor] of [
   ['in', 0.82],
   ['out', 1.22],
-]) {
-  $(id).onclick = () => {
+] as const) {
+  byId(id).onclick = () => {
     camera.position.sub(orbit.target).multiplyScalar(factor).add(orbit.target);
     orbit.update();
   };
 }
-function paint() {
-  const width = stage.clientWidth / (double ? 2 : 1),
-    height = stage.clientHeight;
+
+function paint(): void {
+  const width = stage.clientWidth / (doubleView ? 2 : 1);
+  const height = stage.clientHeight;
   renderer.setScissorTest(true);
-  for (let i = 0; i < (double ? 2 : 1); i++) {
+  for (let i = 0; i < (doubleView ? 2 : 1); i++) {
     renderer.setViewport(width * i, 0, width, height);
     renderer.setScissor(width * i, 0, width, height);
     renderer.render(rooms[i].scene, camera);
   }
   dirty = false;
 }
-export function capture() {
+
+export function capture(): HTMLCanvasElement {
   paint();
   const canvas = document.createElement('canvas');
   canvas.width = renderer.domElement.width;
   canvas.height = renderer.domElement.height;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#eae8e3';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(renderer.domElement, 0, 0);
   return canvas;
 }
+
 renderer.setAnimationLoop((time) => {
   if (orbit.autoRotate) orbit.update(Math.min((time - lastTime) / 1000, 0.1));
   lastTime = time;
   if (dirty) paint();
 });
+
 const loader = new GLTFLoader();
 export const ready = Promise.all(
   ['portrait', 'variants'].map((name) => loader.loadAsync('/' + name + '.glb')),
 )
   .then((models) => {
-    for (const room of rooms)
-      for (const model of models) room.add(model.scene, !!models[0].scene.getObjectByName('Mannequin'));
-    figure.demo = !!models[0].scene.getObjectByName('Mannequin');
-    if (looks.length) show(...looks);
-    $('loading').hidden = true;
+    const demo = Boolean(models[0].scene.getObjectByName('Mannequin'));
+    for (const room of rooms) {
+      for (const model of models) room.add(model.scene, demo);
+    }
+    if (figure) figure.demo = demo;
+    if (looks) show(looks[0], looks[1]);
+    byId('loading').hidden = true;
   })
   .catch((e) => {
-    $('loading').textContent = 'Cannot load model. Reload to retry.';
+    byId('loading').textContent = 'Cannot load model. Reload to retry.';
     console.error(e);
   });
