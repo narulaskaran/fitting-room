@@ -38,9 +38,10 @@ const CLIENT_MODULES = [
   'photos.js',
   'storage.js',
   'viewer.js',
+  'weight.js',
 ] as const;
 
-const SHARED_MODULES = ['html.js', 'sizing.js', 'types.js'] as const;
+const SHARED_MODULES = ['html.js', 'sizing.js', 'types.js', 'weight.js'] as const;
 
 const THREE_JSM_MODULES = [
   'loaders/GLTFLoader.js',

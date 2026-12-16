@@ -28,12 +28,23 @@
         <div class="bar">
           <button id="compare" data-icon="compare">Compare</button
           ><span id="comparelabel" hidden>Original &nbsp; / &nbsp; Editing</span>
+          <button id="weight" aria-expanded="false" aria-controls="weightPanel">Weight</button>
           <button class="circle" id="camera" title="Save a picture" data-icon="camera"></button>
           <button class="circle" id="expand" title="Toggle large view" data-icon="expand"></button>
         </div>
         <div id="viewport"></div>
         <div id="loading">Preparing your model…</div>
         <div id="viewtools">
+          <section id="weightPanel" hidden aria-label="Weight preview">
+            <div class="weightFields">
+              <label>Current <input type="number" id="weightBase" min="1" step="any" inputmode="decimal" /></label>
+              <label>Preview <input type="number" id="weightTarget" step="any" inputmode="decimal" /></label>
+              <select id="weightUnit" aria-label="Weight unit"><option>lb</option><option>kg</option></select>
+              <button id="weightReset">Reset</button>
+            </div>
+            <input id="weightRange" type="range" step="0.1" aria-label="Preview weight" />
+            <small>Visual estimate only · Size advice stays the same</small>
+          </section>
           <div class="toolbar">
             <button id="out" data-icon="minus" title="Zoom out"></button
             ><button id="in" data-icon="plus" title="Zoom in"></button><i></i>

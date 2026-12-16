@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BodyShape, LookItem } from '../shared/types.js';
 import { byId } from './dom.js';
+import { previewShape } from '../shared/weight.js';
 import { measured } from './fit.js';
 
 const stage = byId('viewport');
@@ -46,12 +47,14 @@ interface FigureMeta {
 // Body proportions as multipliers on the base model, applied to the body and
 // everything worn on it. Bands follow typical adult proportions of height.
 let shape: BodyShape = { height: 1, shoulders: 1, chest: 1, waist: 1, hip: 1 };
+let baseShape = shape;
+let weightRatio = 1;
 let shapeKey = '';
 let figure: FigureMeta | null = null;
 
-function widthAt(t: number): number {
+function widthBands(): ReadonlyArray<readonly [number, number]> {
   const { hip, waist, chest, shoulders } = shape;
-  const pts: ReadonlyArray<readonly [number, number]> = [
+  return [
     [0.05, 1],
     [0.28, 1 + (hip - 1) * 0.35],
     [0.46, 1 + (hip - 1) * 0.8],
@@ -61,7 +64,12 @@ function widthAt(t: number): number {
     [0.8, shoulders],
     [0.86, 1],
   ];
-  if (t <= pts[0][0]) return 1;
+}
+let bands = widthBands();
+
+function widthAt(t: number): number {
+  const pts = bands;
+  if (t <= pts[0][0] || t >= pts[pts.length - 1][0]) return 1;
   for (let i = 1; i < pts.length; i++) {
     if (t <= pts[i][0]) {
       const [t0, a] = pts[i - 1];
@@ -73,10 +81,12 @@ function widthAt(t: number): number {
   return 1;
 }
 
-function warp(x: number, y: number, z: number, out: T.Vector3): T.Vector3 {
+function warp(x: number, y: number, z: number, originY: number, out: T.Vector3): T.Vector3 {
   if (!figure) return out.set(x, y, z);
-  const f = widthAt(y / figure.height);
-  return out.set(x * f, y * shape.height, figure.z + (z - figure.z) * f);
+  // GLB vertices are relative to a translated node, with the floor at world Y = 0.
+  const worldY = y + originY;
+  const f = widthAt(worldY / figure.height);
+  return out.set(x * f, worldY * shape.height - originY, figure.z + (z - figure.z) * f);
 }
 
 const point = new T.Vector3();
@@ -150,6 +160,7 @@ interface MeshEntry {
   uniforms?: FabricUniforms;
   positions?: Float32Array;
   orig: Float32Array;
+  originY: number;
 }
 
 interface TileSlot {
@@ -181,6 +192,7 @@ function studio() {
 
   function add(model: T.Object3D, demo: boolean): void {
     const obj = model.clone();
+    obj.updateMatrixWorld(true);
     obj.traverse((node) => {
       if (!(node instanceof T.Mesh)) return;
       const o = node;
@@ -215,7 +227,7 @@ function studio() {
         }
         positions = (o.geometry.attributes.position.array as Float32Array).slice();
       }
-      meshes.push({ o, name, group, ...base, positions, orig });
+      meshes.push({ o, name, group, ...base, positions, orig, originY: o.matrixWorld.elements[13] });
     });
     if (!figure) {
       const box = new T.Box3().setFromObject(obj);
@@ -248,17 +260,23 @@ function studio() {
     const shortSleeve = look[0].id >= 2;
     const shorts = look[1].id === 7;
 
-    for (const { o, name, group, mat, uniforms: u, positions, orig } of meshes) {
+    for (const { o, name, group, mat, uniforms: u, positions, orig, originY } of meshes) {
       o.material = clay ? clayMat : mat;
-      if (!positions && o.userData.shapeState !== shapeKey) {
-        o.userData.shapeState = shapeKey;
+      const rigidHead = /^(Portrait|Ear|Mannequin)/.test(name);
+      const state = rigidHead ? shape.height : shapeKey;
+      if (!positions && o.userData.shapeState !== state) {
+        o.userData.shapeState = state;
         const attr = o.geometry.attributes.position;
         for (let j = 0; j < orig.length; j += 3) {
-          warp(orig[j], orig[j + 1], orig[j + 2], point);
+          if (rigidHead) {
+            point.set(orig[j], (orig[j + 1] + originY) * shape.height - originY, orig[j + 2]);
+          } else {
+            warp(orig[j], orig[j + 1], orig[j + 2], originY, point);
+          }
           attr.setXYZ(j / 3, point.x, point.y, point.z);
         }
         attr.needsUpdate = true;
-        o.geometry.computeVertexNormals();
+        if (!rigidHead) o.geometry.computeVertexNormals();
         o.geometry.computeBoundingSphere();
       }
       if (/^(Collar|Placket|Button)/.test(name)) o.visible = polo;
@@ -337,7 +355,7 @@ function studio() {
           z += (z + 0.023) * amount * f * 0.84;
           if (!shorts) y -= hem * smooth(row, 824, 1148);
         }
-        warp(x, y, z, point);
+        warp(x, y, z, originY, point);
         attr.setXYZ(j / 3, point.x, point.y, point.z);
       }
       attr.needsUpdate = true;
@@ -364,9 +382,16 @@ export function show(a: LookItem[], b: LookItem[] | null = null): void {
 }
 
 export function reshape(next: Partial<BodyShape>): void {
-  shape = { ...shape, ...next };
+  baseShape = { ...baseShape, ...next };
+  shape = previewShape(baseShape, 1, weightRatio);
+  bands = widthBands();
   shapeKey = Object.values(shape).join('/');
   if (looks) show(looks[0], looks[1]);
+}
+
+export function previewWeight(ratio: number): void {
+  weightRatio = ratio;
+  reshape({});
 }
 
 export const isDemo = (): boolean => Boolean(figure?.demo);
