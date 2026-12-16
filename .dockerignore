@@ -1,9 +1,6 @@
 *
 !package.json
 !package-lock.json
-!serve.mjs
-!product.mjs
-!agent.mjs
-!notes.mjs
-!store.mjs
+!tsconfig.json
+!src/
 !public/
