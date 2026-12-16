@@ -41,11 +41,14 @@ async function shrinkPhoto(file: Blob, max: number): Promise<string> {
   const bmp = await createImageBitmap(file);
   const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * k);
-  c.height = Math.round(bmp.height * k);
-  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
-  bmp.close();
-  return c.toDataURL('image/jpeg', 0.86);
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  try {
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.86);
+  } finally {
+    bmp.close();
+  }
 }
 
 function showFitResult(check: FitCheckRecord, ctx: FitCheckContext): void {
@@ -186,14 +189,19 @@ export async function openFitCheck(ctx: FitCheckContext): Promise<void> {
 
   byId<HTMLInputElement>('fitfiles').onchange = async (e) => {
     const input = e.target as HTMLInputElement;
-    for (const f of [...(input.files || [])].slice(0, 4 - photos.length)) {
+    const selected = [...(input.files || [])];
+    input.value = '';
+    input.disabled = true;
+    if (selected.length > 4 - photos.length) toast('You can add up to 4 photos.');
+    for (const f of selected.slice(0, 4 - photos.length)) {
       try {
         photos.push(await shrinkPhoto(f, 1280));
       } catch {
         toast('Could not read one of the photos.');
       }
     }
-    drawPhotos();
+    input.disabled = false;
+    if (input.isConnected) drawPhotos();
   };
 
   const updateKnownText = (fallback: boolean) => {
@@ -299,7 +307,11 @@ export async function openFitCheck(ctx: FitCheckContext): Promise<void> {
     for (const p of photos) {
       const img = new Image();
       img.src = p;
-      await img.decode();
+      try {
+        await img.decode();
+      } catch {
+        continue;
+      }
       const c = document.createElement('canvas');
       const k = 360 / Math.max(img.width, img.height);
       c.width = img.width * k;

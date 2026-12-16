@@ -78,6 +78,12 @@ test('pasted text charts are read', () => {
   assert.deepEqual(c.rows[1].values[0], [38, 40]);
 });
 
+test('pasted Markdown charts skip the alignment row', () => {
+  const [chart] = textCharts('| Size | Chest | Waist |\n| :--- | ---: | --- |\n| S | 36 | 30 |\n| M | 38 | 31-33 |');
+  assert.deepEqual(chart.rows.map((row) => row.size), ['S', 'M']);
+  assert.deepEqual(chart.rows[1].values[1], [31, 33]);
+});
+
 test('store labels map to preview sizes', () => {
   assert.equal(previewSize('40 – M', 0), 'M');
   assert.equal(previewSize('X-Large', 2), 'XL');
