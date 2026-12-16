@@ -1,55 +1,82 @@
 import { execFileSync } from 'node:child_process';
-import { openStore, InvalidRecord } from './store.mjs';
-import { resolve } from 'node:path';
-import { createNotes, mergeProfile, fitContext, notesLabel } from './notes.mjs';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import http from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readProduct, safeGet, extract, FetchError } from './product.mjs';
-import { ask, backend, describe, fitCheck } from './agent.mjs';
-import { normalizeChart, styles } from './public/sizing.js';
-process.chdir(fileURLToPath(new URL('.', import.meta.url)));
+import { normalizeChart, styles } from '../shared/sizing.js';
+import type { NormalizedChart, Product, ProfileData } from '../shared/types.js';
+import { type AiProductReading, ask, backend, describe, fitCheck } from './agent.js';
+import { createNotes, fitContext, mergeProfile, notesLabel } from './notes.js';
+import { extract, FetchError, readProduct, safeGet } from './product.js';
+import { InvalidRecord, openStore } from './store.js';
+
+// Compiled server lives at dist/server/serve.js; chdir to the repo root.
+process.chdir(fileURLToPath(new URL('../..', import.meta.url)));
+
 const port = Number(process.env.PORT || 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
-const personal = process.env.FITTING_ROOM_DATA && resolve(process.env.FITTING_ROOM_DATA);
+
+const personal = process.env.FITTING_ROOM_DATA ? resolve(process.env.FITTING_ROOM_DATA) : '';
 if (personal) mkdirSync(resolve(personal, 'notes'), { recursive: true, mode: 0o700 });
-const store = personal && openStore(personal);
-const portrait = personal && resolve(personal, 'portrait.glb');
+const store = personal ? openStore(personal) : null;
+const portrait = personal ? resolve(personal, 'portrait.glb') : '';
 const avatar = portrait && existsSync(portrait) ? portrait : 'public/mannequin.glb';
-const profile = personal && resolve(personal, 'fit.json');
+const profilePath = personal ? resolve(personal, 'fit.json') : '';
 if (!existsSync(avatar)) throw new Error('Missing avatar: ' + avatar);
 
 const notes = await createNotes(personal);
-const files = {
+
+const CLIENT_MODULES = [
+  'app.js',
+  'body.js',
+  'dom.js',
+  'fit.js',
+  'fitcheck.js',
+  'modals.js',
+  'photos.js',
+  'storage.js',
+  'viewer.js',
+] as const;
+
+const SHARED_MODULES = ['html.js', 'sizing.js', 'types.js'] as const;
+
+const THREE_JSM_MODULES = [
+  'loaders/GLTFLoader.js',
+  'controls/OrbitControls.js',
+  'utils/BufferGeometryUtils.js',
+  'utils/SkeletonUtils.js',
+] as const;
+
+const files: Record<string, string> = {
   '/': 'public/index.html',
-  '/viewer.js': 'public/viewer.js',
   '/portrait.glb': avatar,
   ...Object.fromEntries(
-    ['studio.css', 'storage.js', 'app.js', 'fit.js', 'sizing.js', 'variants.glb', 'wardrobe.png'].map((p) => [
-      '/' + p,
-      'public/' + p,
-    ]),
+    ['studio.css', 'variants.glb', 'wardrobe.png'].map((p) => ['/' + p, 'public/' + p]),
   ),
+  ...Object.fromEntries(CLIENT_MODULES.map((p) => ['/client/' + p, 'dist/client/' + p])),
+  ...Object.fromEntries(SHARED_MODULES.map((p) => ['/shared/' + p, 'dist/shared/' + p])),
   '/three.module.js': 'node_modules/three/build/three.module.js',
   '/three.core.js': 'node_modules/three/build/three.core.js',
   ...Object.fromEntries(
-    [
-      'loaders/GLTFLoader.js',
-      'controls/OrbitControls.js',
-      'utils/BufferGeometryUtils.js',
-      'utils/SkeletonUtils.js',
-    ].map((path) => ['/' + path, 'node_modules/three/examples/jsm/' + path]),
+    THREE_JSM_MODULES.map((path) => ['/three-jsm/' + path, 'node_modules/three/examples/jsm/' + path]),
   ),
 };
+
 // Tailscale always uses separate, source-restricted listeners, even in the image.
-const tailscale = personal && process.env.FITTING_ROOM_TAILSCALE === '1';
+const tailscale = Boolean(personal && process.env.FITTING_ROOM_TAILSCALE === '1');
 const bind = tailscale ? '127.0.0.1' : process.env.FITTING_ROOM_HOST || '127.0.0.1';
 const ips = [bind];
 const allowed = new Set(['127.0.0.1', '::1']);
+
 if (tailscale) {
-  const { Self, Peer } = JSON.parse(execFileSync('tailscale', ['status', '--json'], { timeout: 5000 }));
+  interface TailscalePeer {
+    UserID: number;
+    TailscaleIPs: string[];
+  }
+  const { Self, Peer } = JSON.parse(
+    execFileSync('tailscale', ['status', '--json'], { timeout: 5000, encoding: 'utf8' }),
+  ) as { Self: TailscalePeer; Peer: Record<string, TailscalePeer> };
   const local = (networkInterfaces().tailscale0 || []).find((i) => i.family === 'IPv4');
   if (!Self.UserID || !local) throw new Error('Waiting for Tailscale');
   ips.push(local.address);
@@ -57,88 +84,135 @@ if (tailscale) {
     if (peer.UserID === Self.UserID) peer.TailscaleIPs.forEach((ip) => allowed.add(ip));
   }
 }
+
 const hosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 if (tailscale) hosts.add(ips[1] + ':' + port);
 for (const entry of (process.env.FITTING_ROOM_ALLOWED_HOSTS || '').split(',')) {
   if (entry.trim()) hosts.add(entry.trim().toLowerCase());
 }
-function allowedHost(header = '') {
+
+function allowedHost(header = ''): boolean {
   const host = header.toLowerCase();
   return hosts.has(host) || hosts.has(host.replace(/:\d{1,5}$/, ''));
 }
-const mime = {
+
+const mime: Record<string, string> = {
   css: 'text/css',
   png: 'image/png',
   js: 'text/javascript',
   html: 'text/html',
   glb: 'model/gltf-binary',
 };
-function serve(req, res) {
-  const path = req.url.split('?')[0];
-  if (!allowedHost(req.headers.host) || (bind !== '0.0.0.0' && !allowed.has(req.socket.remoteAddress)))
-    return res.writeHead(403).end();
+
+function serve(req: IncomingMessage, res: ServerResponse): void {
+  const path = (req.url || '/').split('?')[0];
+  const remote = req.socket.remoteAddress || '';
+  if (!allowedHost(req.headers.host) || (bind !== '0.0.0.0' && !allowed.has(remote))) {
+    res.writeHead(403).end();
+    return;
+  }
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (personal) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  const refresh = path === '/api/notes' && req.method === 'POST' && notes;
+
+  const refresh = Boolean(path === '/api/notes' && req.method === 'POST' && notes);
   if (path === '/profile' || refresh) {
-    if (req.headers['x-studio'] !== '1') return res.writeHead(404).end();
+    if (req.headers['x-studio'] !== '1') {
+      res.writeHead(404).end();
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
-    return sendProfile(res, refresh);
+    void sendProfile(res, refresh);
+    return;
   }
   if (path === '/api/product' && req.method === 'POST') {
-    if (req.headers['x-studio'] !== '1') return res.writeHead(404).end();
-    return productRoute(req, res);
+    if (req.headers['x-studio'] !== '1') {
+      res.writeHead(404).end();
+      return;
+    }
+    void productRoute(req, res);
+    return;
   }
   if (path === '/api/fitcheck' && req.method === 'POST') {
-    if (req.headers['x-studio'] !== '1') return res.writeHead(404).end();
-    return fitRoute(req, res);
+    if (req.headers['x-studio'] !== '1') {
+      res.writeHead(404).end();
+      return;
+    }
+    void fitRoute(req, res);
+    return;
   }
-  if (store && path.startsWith('/api/store/') && req.headers['x-studio'] === '1')
-    return storeRoute(req, res, path);
-  if (path === '/api/image') return imageRoute(req, res);
+  if (store && path.startsWith('/api/store/') && req.headers['x-studio'] === '1') {
+    void storeRoute(req, res, path);
+    return;
+  }
+  if (path === '/api/image') {
+    void imageRoute(req, res);
+    return;
+  }
   if (path === '/api/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     const ai = describe();
-    return res.end(
+    res.end(
       JSON.stringify({
         ai,
-        store: !!store,
+        store: Boolean(store),
         message: ai
           ? undefined
           : 'Basic reading only. No model configured. Sign in to Codex or set ANTHROPIC_API_KEY.',
       }),
     );
+    return;
   }
-  if (!Object.hasOwn(files, path)) return res.writeHead(404).end();
+  if (!Object.hasOwn(files, path)) {
+    res.writeHead(404).end();
+    return;
+  }
   const file = files[path];
+  const ext = file.split('.').pop() || '';
   res.writeHead(200, {
-    'Content-Type': mime[file.split('.').pop()],
+    'Content-Type': mime[ext] || 'application/octet-stream',
     'Content-Length': statSync(file).size,
     'Cache-Control': personal && path === '/portrait.glb' ? 'no-store' : 'private, no-cache',
   });
   createReadStream(file).pipe(res);
 }
-async function storeRoute(req, res, path) {
+
+async function storeRoute(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  if (!store) {
+    res.writeHead(404).end();
+    return;
+  }
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json');
   try {
     if (path === '/api/store/import' && req.method === 'POST') {
       store.importMany(JSON.parse(await readBody(req, 20 * 1024 * 1024)));
-      return res.writeHead(204).end();
+      res.writeHead(204).end();
+      return;
     }
     const [collection, key, ...extra] = path.slice('/api/store/'.length).split('/');
-    if (extra.length) return res.writeHead(404).end();
-    if (req.method === 'GET' && key === undefined) return res.end(JSON.stringify(store.list(collection)));
+    if (extra.length) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.method === 'GET' && key === undefined) {
+      res.end(JSON.stringify(store.list(collection)));
+      return;
+    }
     if (key !== undefined) {
       const id = decodeURIComponent(key);
       if (req.method === 'PUT') {
-        const row = JSON.parse(await readBody(req, 4 * 1024 * 1024));
-        return res.end(JSON.stringify(store.put(collection, id, row?.data, row?.updated)));
+        const row = JSON.parse(await readBody(req, 4 * 1024 * 1024)) as {
+          data?: unknown;
+          updated?: unknown;
+        };
+        res.end(JSON.stringify(store.put(collection, id, row?.data, row?.updated)));
+        return;
       }
       if (req.method === 'DELETE') {
         store.remove(collection, id);
-        return res.writeHead(204).end();
+        res.writeHead(204).end();
+        return;
       }
     }
     res.writeHead(404).end();
@@ -148,43 +222,57 @@ async function storeRoute(req, res, path) {
     res.writeHead(error instanceof FetchError ? 413 : invalid ? 400 : 500).end();
   }
 }
-async function sendProfile(res, refresh) {
-  const status = refresh ? await notes.refresh() : undefined;
+
+async function sendProfile(res: ServerResponse, refresh: boolean): Promise<void> {
+  const status = refresh && notes ? await notes.refresh() : undefined;
   try {
-    const base = profile && existsSync(profile) ? JSON.parse(readFileSync(profile, 'utf8')) : null;
+    const base =
+      profilePath && existsSync(profilePath)
+        ? (JSON.parse(readFileSync(profilePath, 'utf8')) as Partial<ProfileData>)
+        : null;
     if (!base && !notes?.profile && !notes?.pending && !refresh) {
       if (notes) res.setHeader('X-Notes-Enabled', '1');
-      return res.writeHead(204).end();
+      res.writeHead(204).end();
+      return;
     }
     const data = notes?.profile ? mergeProfile(base || {}, notes.profile, notesLabel) : base;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
-      JSON.stringify({ ...data, notesEnabled: !!notes, notesPending: !!notes?.pending, notesLabel, status }),
+      JSON.stringify({
+        ...data,
+        notesEnabled: Boolean(notes),
+        notesPending: Boolean(notes?.pending),
+        notesLabel,
+        status,
+      }),
     );
   } catch {
     res.writeHead(500).end();
   }
 }
-function readBody(req, limit = 200_000) {
-  return new Promise((resolve, reject) => {
+
+function readBody(req: IncomingMessage, limit = 200_000): Promise<string> {
+  return new Promise((resolveBody, reject) => {
     let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
       size += c.length;
       if (size > limit) {
         reject(new FetchError('Request too large'));
         chunks.length = 0;
-      } else chunks.push(c);
+      } else {
+        chunks.push(c);
+      }
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
 
 // Merge the model's reading of the page into the extracted product.
-function merge(p, ai) {
+function merge(p: Product, ai: AiProductReading | null | undefined): Product {
   if (!ai) return p;
-  const shape = styles.indexOf(ai.category);
+  const shape = (styles as readonly string[]).indexOf(ai.category);
   if (shape >= 0) p.shape = shape;
   p.name ||= ai.name;
   p.brand ||= ai.brand;
@@ -195,36 +283,42 @@ function merge(p, ai) {
   }
   p.colorName = ai.color_name || p.colorName;
   if (/^#[0-9a-f]{6}$/i.test(ai.color_hex)) p.colorHex = ai.color_hex;
-  const seen = new Set();
+  const seen = new Set<string>();
   p.fitNotes = [...(ai.fit_notes || []), ...p.fitNotes]
     .filter((n) => {
       const k = String(n)
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '');
-      return k && !seen.has(k) && seen.add(k);
+      return Boolean(k && !seen.has(k) && seen.add(k));
     })
     .slice(0, 8);
   if (!p.sizes.length) p.sizes = (ai.sizes || []).slice(0, 40);
-  if (!p.charts.length) p.charts = (ai.charts || []).map(normalizeChart).filter(Boolean);
+  if (!p.charts.length) {
+    p.charts = (ai.charts || [])
+      .map(normalizeChart)
+      .filter((c): c is NormalizedChart => Boolean(c));
+  }
   return p;
 }
 
-async function productRoute(req, res) {
+const MODE_LABELS = { codex: 'Codex', claude: 'Claude', api: 'Claude' } as const;
+
+async function productRoute(req: IncomingMessage, res: ServerResponse): Promise<void> {
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
-  const send = (o) => res.write(JSON.stringify(o) + '\n');
+  const send = (o: unknown) => res.write(JSON.stringify(o) + '\n');
   try {
-    const { url, text } = JSON.parse(await readBody(req));
+    const { url, text } = JSON.parse(await readBody(req)) as { url?: string; text?: string };
     const product = await readProduct(url, { text, onStep: (step) => send({ step }) });
     const mode = backend();
-    const who = { codex: 'Codex', claude: 'Claude', api: 'Claude' }[mode];
     if (mode) {
+      const who = MODE_LABELS[mode];
       send({ step: `Asking ${who} to read the sizing and fit details` });
       try {
         if (notes && !notes.profile && notes.pending) {
           send({ step: 'Reading your fit profile' });
           await notes.pending;
         }
-        const ai = await ask(product.digest, notes?.profile);
+        const ai = await ask(product.digest || '', notes?.profile);
         if (ai?.style) product.style = ai.style;
         merge(product, ai);
         product.ai = mode;
@@ -237,8 +331,10 @@ async function productRoute(req, res) {
             const guide = await extract(r.body.toString('utf8'), r.url, { follow: false });
             if (!guide.charts.length) {
               send({ step: 'Reading the size guide' });
-              const more = await ask(guide.digest);
-              guide.charts = (more?.charts || []).map(normalizeChart).filter(Boolean);
+              const more = await ask(guide.digest || '');
+              guide.charts = (more?.charts || [])
+                .map(normalizeChart)
+                .filter((c): c is NormalizedChart => Boolean(c));
             }
             if (guide.charts.length) {
               product.charts = guide.charts;
@@ -247,7 +343,8 @@ async function productRoute(req, res) {
           }
         }
       } catch (e) {
-        product.warnings = [who + ' could not read this page: ' + String(e.message || e).slice(0, 160)];
+        const msg = e instanceof Error ? e.message : String(e);
+        product.warnings = [who + ' could not read this page: ' + msg.slice(0, 160)];
       }
     }
     delete product.digest;
@@ -260,12 +357,15 @@ async function productRoute(req, res) {
 }
 
 // Fit photos go to the model and are not stored here.
-async function fitRoute(req, res) {
+async function fitRoute(req: IncomingMessage, res: ServerResponse): Promise<void> {
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
-  const send = (o) => res.write(JSON.stringify(o) + '\n');
+  const send = (o: unknown) => res.write(JSON.stringify(o) + '\n');
   try {
     if (!backend()) throw new FetchError('Fit checks need a model. Install and sign in to the Codex CLI.');
-    const { photos, context } = JSON.parse(await readBody(req, 25e6));
+    const { photos, context } = JSON.parse(await readBody(req, 25e6)) as {
+      photos?: unknown[];
+      context?: { garment?: { brand?: string }; [key: string]: unknown };
+    };
     const images = (photos || []).slice(0, 4).map((u) => {
       const m = String(u).match(/^data:(image\/(?:jpeg|png));base64,([a-z0-9+/=]+)$/i);
       if (!m) throw new FetchError('Photos must be JPEG or PNG images.');
@@ -278,9 +378,9 @@ async function fitRoute(req, res) {
     const result = await fitCheck({ photos: images, context: { ...context, prior } });
     send({ result });
   } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
     send({
-      error:
-        e instanceof FetchError ? e.message : 'The fit check failed: ' + String(e.message || e).slice(0, 200),
+      error: e instanceof FetchError ? e.message : 'The fit check failed: ' + msg.slice(0, 200),
     });
     if (!(e instanceof FetchError)) console.error(e);
   }
@@ -288,14 +388,20 @@ async function fitRoute(req, res) {
 }
 
 // Proxies product photos so the browser can sample their colors.
-async function imageRoute(req, res) {
+async function imageRoute(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const site = req.headers['sec-fetch-site'];
-  if (site && site !== 'same-origin') return res.writeHead(403).end();
-  const u = new URL(req.url, 'http://x').searchParams.get('u');
+  if (site && site !== 'same-origin') {
+    res.writeHead(403).end();
+    return;
+  }
+  const u = new URL(req.url || '/', 'http://x').searchParams.get('u');
   try {
     const r = await safeGet(u, { accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8', maxBytes: 12e6 });
     const type = r.type.split(';')[0].trim();
-    if (r.status !== 200 || !/^image\/(jpeg|png|webp|avif|gif)$/.test(type)) return res.writeHead(502).end();
+    if (r.status !== 200 || !/^image\/(jpeg|png|webp|avif|gif)$/.test(type)) {
+      res.writeHead(502).end();
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': type,
       'Content-Length': r.body.length,
@@ -308,5 +414,6 @@ async function imageRoute(req, res) {
   }
 }
 
-for (const ip of ips)
+for (const ip of ips) {
   http.createServer(serve).listen(port, ip, () => console.log('http://' + ip + ':' + port + '/'));
+}
