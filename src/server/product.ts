@@ -687,11 +687,28 @@ export async function readProduct(
   if (r.status >= 400) throw new FetchError(`The store returned HTTP ${r.status} for that link.`, r.status);
   if (!/html|xml/.test(r.type)) throw new FetchError('That link is not a web page.');
   onStep('Looking for photos, sizes and the size chart');
-  const p = await extract(r.body.toString('utf8'), r.url);
-  if (!p.images.length && !p.name) {
+  return extractListing(r.body.toString('utf8'), r.url);
+}
+
+// Only validate fetched listings. Pasted text and linked size guides can be useful
+// without a product name, photos or store metadata.
+export async function extractListing(html: string, finalUrl: string): Promise<Product> {
+  const product = await extract(html, finalUrl);
+  const explicitProduct =
+    product.sources.includes('structured data') ||
+    product.sources.includes('Shopify product data') ||
+    product.price != null ||
+    metaTags(html)['og:type']?.some((type) => /^product(:item)?$/i.test(type));
+
+  // A redirect can land on the homepage, complete with a title and social image.
+  // Other stores serve a title-only shell at the original product URL.
+  const url = new URL(finalUrl);
+  const homepage = url.pathname === '/' && !url.search;
+  const hasDetails = product.images.length || product.charts.length || product.sizes.length;
+  if (!product.name.trim() || (!explicitProduct && (homepage || !hasDetails))) {
     throw new FetchError(
-      'The page did not include product details. It may need a browser to load. Paste the size chart text instead.',
+      'We couldn’t identify a specific product on this page. Check the link, paste the product details or use a screenshot.',
     );
   }
-  return p;
+  return product;
 }
