@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, openSync } from 'node:fs';
+import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -46,6 +46,7 @@ export interface StudioStore {
 }
 
 export function openStore(directory: string): StudioStore {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, 'studio.db');
   closeSync(openSync(file, 'a', 0o600));
   chmodSync(file, 0o600);

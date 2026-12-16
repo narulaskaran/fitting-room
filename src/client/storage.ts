@@ -152,6 +152,7 @@ export async function initialize(
     }),
   );
   cache = nextCache;
+  tryonIds.length = 0;
   tryonIds.push(...cache.tryons.keys());
   return Array.from(cache.tryons.values(), (row) => row.data as FitHistoryRow);
 }

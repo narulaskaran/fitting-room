@@ -1,0 +1,15 @@
+# Development
+
+Use Node.js 24. Install dependencies with `npm ci`. Run `npm test` to build TypeScript and run the test suite, or `npm run typecheck` for type checking. Run `npm run build` after TypeScript edits; refresh the browser and restart Node after server changes. `npm start` serves the demo; set `PORT` to choose another port. Python is only needed for model generation.
+
+Code map:
+
+- `src/shared/types.ts`, `html.ts` and `sizing.ts`: shared types, formatting and chart normalization/recommendations.
+- `src/client/app.ts`: sidebar and studio wiring; `modals.ts`, `looks.ts`, `photos.ts`, `fitcheck.ts`, `body.ts` and `dom.ts`: modals, photo sampling, fit checks and measurement inputs.
+- `src/client/viewer.ts`: Three.js rendering, garment deformation and comparisons.
+- `src/client/fit.ts`: manual chart evaluation; `storage.ts`: browser storage and migration through `/api/store`.
+- `src/server/product.ts`: listing fetch and parsing; `charts.ts`: size table parsing; `agent.ts`: model integration.
+- `src/server/store.ts`: private SQLite database; `notes.ts`: notes hashing and distillation.
+- `src/server/serve.ts`: static assets and `/api/product`, `/api/fitcheck`, `/api/store`, `/api/notes` and `/api/image` routes.
+
+`python3 generate.py` rebuilds the generic mannequin. `python3 variants.py` rebuilds collar, placket, buttons and exposed limbs. Regeneration requires NumPy, SciPy, Pillow and trimesh. Sleeve and shorts draw ranges depend on garment grid dimensions.

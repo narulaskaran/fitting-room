@@ -33,6 +33,7 @@ const CLIENT_MODULES = [
   'dom.js',
   'fit.js',
   'fitcheck.js',
+  'looks.js',
   'modals.js',
   'photos.js',
   'storage.js',

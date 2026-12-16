@@ -28,6 +28,17 @@ test('latest write wins and returns the stored record', (t) => {
   assert.equal(store.get('products', id), undefined);
 });
 
+test('creates a missing private data directory', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-'));
+  const nested = join(dir, 'data');
+  const store = openStore(nested);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal(statSync(join(nested, 'studio.db')).mode & 0o777, 0o600);
+});
+
 test('imports merge origins and preserve server copies on ties', (t) => {
   const store = setup(t);
   const row = (id: string, data: string, updated = 0) => ({ id, data, updated });

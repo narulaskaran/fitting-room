@@ -1,0 +1,31 @@
+# Data and deployment
+
+The demo listens on loopback. For a configured instance, set `FITTING_ROOM_DATA` to a private directory. It may contain a compatible `portrait.glb` and `fit.json`; the avatar must use this project's mesh names, topology and coordinate system. The server streams the selected avatar from `/portrait.glb` and never lists the directory. Keep private files outside Git.
+
+With `FITTING_ROOM_DATA` set, looks, considered products, fit checks (including small photo thumbnails), try-ons, measurements, garment references and body proportions are stored in `studio.db` in that directory. Browsers reaching the same instance share these records. Use a separate directory and origin per profile. Without it, the demo saves only in current browser local storage and IndexedDB.
+
+The Docker Compose volume `fitting-room-data` holds server data and Codex login under `/data`. Back up the volume privately and stop the service before copying. For a live database-only backup, use SQLite's `.backup` command on `studio.db`. `docker compose down -v` deletes the volume.
+
+```sh
+mkdir -m 700 ../studio-backup
+docker compose stop fitting-room
+docker compose cp fitting-room:/data/. ../studio-backup/
+docker compose start fitting-room
+```
+
+After upgrading, open the studio once at each address and in each browser previously used. The studio imports that origin's existing records and leaves browser copies intact. Newer records win conflicts; the server keeps its version on a tie.
+
+To install an avatar into Docker, copy it from outside the checkout and restart:
+
+```sh
+docker compose cp ../portrait.glb fitting-room:/data/portrait.glb
+docker compose restart fitting-room
+```
+
+The server fetches only public internet addresses on standard ports, so pasted links cannot reach this machine or local network. `/api/image` proxies listing photos under the same rule. The server sends full fit-check photos to the model provider for analysis and retains only thumbnails when saving a check.
+
+## Networking
+
+The app has no authentication. Keep the default loopback publication unless everyone with network access is trusted. For LAN access, replace `127.0.0.1` in the Compose port mapping with the host's LAN address, set `FITTING_ROOM_ALLOWED_HOSTS` in `.env` to comma-separated client names or addresses, and run `docker compose up -d`. A bare host permits any port; include a port to restrict it. Host validation does not authenticate clients; restrict access with a firewall.
+
+Node binds to loopback by default. The image sets `FITTING_ROOM_HOST=0.0.0.0` for bridge traffic. Avoid host networking with that setting. On Linux, a private Node deployment with a data directory and Tailscale CLI can set `FITTING_ROOM_TAILSCALE=1` to bind only loopback and the Tailscale IPv4 address and allow devices belonging to the same user. Restart after devices change.
