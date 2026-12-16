@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fitContext, mergeProfile } from '../server/notes.js';
-import { checkUrl, decode, isPublicAddress, tables, tableToChart, textCharts } from '../server/product.js';
+import { checkUrl, decode, extractListing, isPublicAddress, readProduct, tables, tableToChart, textCharts } from '../server/product.js';
 import {
   bodyModel,
   guessShape,
@@ -16,6 +16,22 @@ import {
   type RecommendInput,
 } from '../shared/sizing.js';
 import type { BrandRule, NotesItem } from '../shared/types.js';
+
+test('rejects storefront redirects and title-only shells at product URLs', async () => {
+  const title = '<title>Sample Co Clothing</title>';
+  const banner = '<meta property="og:image" content="/banner.jpg">';
+  await assert.rejects(extractListing(title + banner, 'https://example.com/'), /specific product/);
+  await assert.rejects(extractListing(title, 'https://example.com/items/tee'), /specific product/);
+});
+
+test('accepts lightweight listings, structured listings without photos and pasted details', async () => {
+  const url = 'https://example.com/items/tee';
+  const html = '<title>Plain Tee</title><meta property="og:image" content="/tee.jpg">';
+  assert.equal((await extractListing(html, url)).name, 'Plain Tee');
+  const structured = '<script type="application/ld+json">{"@type":"Product","name":"Plain Tee"}</script>';
+  assert.equal((await extractListing(structured, url)).name, 'Plain Tee');
+  assert.deepEqual((await readProduct(url, { text: 'Plain Tee' })).sources, ['pasted text']);
+});
 
 test('measurements parse ranges, fractions and entities', () => {
   assert.deepEqual(parseMeasure('38-40'), [38, 40]);
