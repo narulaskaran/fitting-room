@@ -328,6 +328,7 @@ export interface SavedLook {
 }
 
 export interface StoredRefs {
+  weightLb?: number;
   body?: Record<string, number | null>;
   pref?: FitPreference;
   unit?: MeasureUnit;

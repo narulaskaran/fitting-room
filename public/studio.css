@@ -1026,3 +1026,70 @@ h3.gap {
 .find {
   white-space: nowrap;
 }
+
+#weight {
+  width: auto;
+  border-radius: 32px;
+}
+#weight[aria-expanded='true'] {
+  background: var(--pine);
+  color: white;
+}
+.weighing #viewtools {
+  width: min(360px, 96%);
+  gap: 7px;
+  bottom: 8px;
+}
+.weighing #hint {
+  display: none;
+}
+#stage.weighing #viewport {
+  inset: 46px 0 180px;
+}
+#weightPanel {
+  width: 100%;
+  padding: 8px 14px;
+  background: #fffffff2;
+  border-radius: 16px;
+  box-shadow: 0 2px 6px #2222;
+}
+.weightFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto auto;
+  align-items: end;
+  gap: 8px;
+}
+.weightFields label {
+  min-width: 0;
+}
+#weightPanel input[type='number'], #weightUnit, #weightReset {
+  margin: 2px 0 0;
+  padding: 4px 6px;
+  height: 32px;
+}
+#weightPanel small {
+  display: block;
+  text-align: center;
+  font-size: 11px;
+}
+@media (max-width: 800px) {
+  main:has(.weighing) {
+    grid-template-rows: 75% 25%;
+  }
+  #stage.weighing #viewport {
+    bottom: 168px;
+  }
+  #stage.split #comparelabel {
+    position: absolute;
+    top: 35px;
+    left: 0;
+  }
+}
+@media (max-height: 500px) {
+  #stage.weighing #viewport {
+    inset: 40px 0 118px;
+  }
+  .weighing .toolbar {
+    display: none;
+  }
+}

@@ -43,6 +43,7 @@ import {
 } from './modals.js';
 import { importPhoto } from './photos.js';
 import { initialize, savedShape, shelf, tryonIds } from './storage.js';
+import { initWeightPreview } from './weight.js';
 import { capture, frame, reshape, show } from './viewer.js';
 
 document.querySelectorAll<HTMLElement>('[data-icon]').forEach((el) => {
@@ -519,6 +520,7 @@ function basicGuide(item: LookItem): void {
 // ---------- Initial wiring ----------
 
 reshape(cleanShape(savedShape()?.shape));
+initWeightPreview();
 if (profile.notesPending) void refreshNotes(ctx);
 
 {
