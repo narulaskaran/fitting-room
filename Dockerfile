@@ -1,3 +1,10 @@
+FROM node:24-bookworm-slim AS builder
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json ./
+RUN npm ci
+COPY src ./src
+RUN npm run build
+
 FROM node:24-bookworm-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates \
@@ -9,10 +16,10 @@ RUN npm ci --omit=dev \
   && npm i -g "@openai/codex@${CODEX_VERSION}" \
   && npm cache clean --force \
   && install -d -m 0700 -o node -g node /data /data/codex
-COPY serve.mjs product.mjs agent.mjs notes.mjs store.mjs ./
+COPY --from=builder /app/dist ./dist
 COPY public ./public
 ENV NODE_ENV=production PORT=8764 FITTING_ROOM_HOST=0.0.0.0 CODEX_HOME=/data/codex
 USER node
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s \
   CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/status').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-CMD ["node", "serve.mjs"]
+CMD ["node", "dist/server/serve.js"]

@@ -1,11 +1,11 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openStore, InvalidRecord } from './store.mjs';
+import { test, type TestContext } from 'node:test';
+import { InvalidRecord, openStore, type StudioStore } from '../server/store.js';
 
-function setup(t) {
+function setup(t: TestContext): StudioStore {
   const dir = mkdtempSync(join(tmpdir(), 'studio-'));
   const store = openStore(dir);
   t.after(() => {
@@ -30,7 +30,7 @@ test('latest write wins and returns the stored record', (t) => {
 
 test('imports merge origins and preserve server copies on ties', (t) => {
   const store = setup(t);
-  const row = (id, data, updated = 0) => ({ id, data, updated });
+  const row = (id: string, data: string, updated = 0) => ({ id, data, updated });
   store.importMany({ looks: [row('a', 'first'), row('b', 'old', 1)] });
   store.importMany({ looks: [row('a', 'duplicate'), row('b', 'new', 2), row('c', 'third')] });
   assert.deepEqual(store.list('looks'), [row('a', 'first'), row('b', 'new', 2), row('c', 'third')]);
@@ -41,8 +41,9 @@ test('imports merge origins and preserve server copies on ties', (t) => {
 test('rejects invalid collections, ids, timestamps and oversized UTF-8 JSON', (t) => {
   const store = setup(t);
   assert.throws(() => store.list('unknown'), InvalidRecord);
-  for (const id of [undefined, 123, '', 'x'.repeat(513)])
+  for (const id of [undefined, 123, '', 'x'.repeat(513)]) {
     assert.throws(() => store.put('settings', id, {}, 0), InvalidRecord);
+  }
   assert.throws(() => store.put('settings', 'sample', {}, 1.5), InvalidRecord);
   assert.throws(() => store.put('settings', 'sample', 'é'.repeat(1024 * 1024), 0), InvalidRecord);
 });

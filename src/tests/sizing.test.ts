@@ -1,17 +1,21 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fitContext, mergeProfile } from '../server/notes.js';
+import { checkUrl, decode, isPublicAddress, tables, tableToChart, textCharts } from '../server/product.js';
 import {
-  parseMeasure,
+  bodyModel,
+  guessShape,
+  itemChart,
+  learnedEase,
   normalizeChart,
+  parseMeasure,
   previewSize,
   recommend,
-  guessShape,
-  bodyModel,
-  learnedEase,
-  itemChart,
   shapeFromBody,
-} from './public/sizing.js';
-import { tables, tableToChart, textCharts, isPublicAddress, checkUrl, decode } from './product.mjs';
+  type FitCheckInput,
+  type RecommendInput,
+} from '../shared/sizing.js';
+import type { BrandRule, NotesItem } from '../shared/types.js';
 
 test('measurements parse ranges, fractions and entities', () => {
   assert.deepEqual(parseMeasure('38-40'), [38, 40]);
@@ -31,10 +35,10 @@ test('single-value body charts become ranges and centimetres become inches', () 
       { size: 'M', values: ['97'] },
       { size: 'L', values: ['102'] },
     ],
-  });
+  })!;
   assert.equal(c.columns[0].unit, 'cm');
   const [m] = c.rows.filter((r) => r.size === 'M');
-  assert.ok(m.values[0][0] < 38.2 && m.values[0][1] > 38.2);
+  assert.ok(m.values[0]![0] < 38.2 && m.values[0]![1] > 38.2);
 });
 
 test('flat garment widths are doubled to circumferences', () => {
@@ -45,7 +49,7 @@ test('flat garment widths are doubled to circumferences', () => {
       { size: 'M', values: ['21', '29'] },
       { size: 'L', values: ['22', '30'] },
     ],
-  });
+  })!;
   assert.deepEqual(c.rows[0].values[0], [42, 42]);
   assert.deepEqual(c.rows[0].values[1], [29, 29]);
 });
@@ -58,14 +62,14 @@ const html = `<p>Garment Size Chart</p><table><tr><th>Size</th><th>Chest</th><th
 
 test('size tables are found in pages, including transposed ones', () => {
   const [garment, bodyChart] = tables(html).map(tableToChart);
-  assert.equal(garment.kind, 'garment');
-  assert.deepEqual(garment.rows[1].values[1], [30.38, 30.38]);
-  assert.equal(bodyChart.kind, 'body');
+  assert.equal(garment!.kind, 'garment');
+  assert.deepEqual(garment!.rows[1].values[1], [30.38, 30.38]);
+  assert.equal(bodyChart!.kind, 'body');
   assert.deepEqual(
-    bodyChart.rows.map((r) => r.size),
+    bodyChart!.rows.map((r) => r.size),
     ['S', 'M', 'L'],
   );
-  assert.equal(bodyChart.columns[1].key, 'waist');
+  assert.equal(bodyChart!.columns[1].key, 'waist');
 });
 
 test('pasted text charts are read', () => {
@@ -145,7 +149,7 @@ test('fit history for the same item informs a chartless suggestion', () => {
 });
 
 test('fit checks refine body estimates and the preferred ease', () => {
-  const checks = [
+  const checks: FitCheckInput[] = [
     {
       garment: { chest: 43 },
       result: {
@@ -162,7 +166,7 @@ test('fit checks refine body estimates and the preferred ease', () => {
     },
   ];
   const model = bodyModel({}, checks);
-  assert.ok(model.values.chest > 41 && model.values.chest < 41.5);
+  assert.ok(model.values.chest! > 41 && model.values.chest! < 41.5);
   assert.equal(model.sources.chest, 'fit checks');
   assert.equal(bodyModel({ chest: 39 }, checks).values.chest, 39);
   assert.equal(learnedEase(checks, { chest: 41 }).chest, 2.5);
@@ -187,7 +191,7 @@ test('fit checks refine body estimates and the preferred ease', () => {
 });
 
 test('charts convert to the per-item comparison format', () => {
-  const c = itemChart(product.charts, 1);
+  const c = itemChart(product.charts, 1)!;
   assert.equal(c.mode, 1);
   assert.deepEqual(c.rows[1][1], { name: 'M', values: [[38, 40], [], []] });
 });
@@ -220,32 +224,39 @@ test('only public web addresses can be fetched', () => {
     '::1',
     'fd00::1',
     '::ffff:127.0.0.1',
-  ])
+  ]) {
     assert.equal(isPublicAddress(ip), false, ip);
+  }
   assert.throws(() => checkUrl('file:///etc/passwd'));
   assert.throws(() => checkUrl('http://127.0.0.1/'));
   assert.throws(() => checkUrl('https://example.com:8443/'));
 });
 
 test('only explicit rules for this brand and category can select an available label', () => {
-  const rule = {
+  const rule: BrandRule = {
     brand: 'Test Co',
     category: 'pants',
     rule: 'Prefer long',
     size: '30×32',
     confidence: 'medium',
   };
-  const input = { id: 5, product: { brand: 'testco', sizes: ['30x32'] }, brandRules: [rule] };
+  const input: RecommendInput = { id: 5, product: { brand: 'testco', sizes: ['30x32'] }, brandRules: [rule] };
   const result = recommend(input);
   assert.equal(result.size, '30x32');
   assert.equal(result.confidence, 'medium');
   assert.match(result.reasons.join(' '), /Prefer long/);
-  for (const change of [{ brand: 'Test' }, { category: 'shorts' }, { size: '32×34' }, { size: '' }]) {
+  for (const change of [
+    { brand: 'Test' },
+    { category: 'shorts' as const },
+    { size: '32×34' },
+    { size: '' },
+  ]) {
     assert.equal(recommend({ ...input, brandRules: [{ ...rule, ...change }] }).size, null);
   }
 });
+
 test('one-off and unconfirmed history cannot set a general size', () => {
-  const input = {
+  const input: RecommendInput = {
     product: { brand: 'Test' },
     id: 2,
     history: [
@@ -255,14 +266,13 @@ test('one-off and unconfirmed history cannot set a general size', () => {
   };
   assert.equal(recommend(input).size, null);
   assert.equal(recommend(input).reasons.length, 1);
-  input.history[1][4] = 'Fits well';
+  (input.history![1] as unknown as string[])[4] = 'Fits well';
   assert.equal(recommend(input).size, 'M');
 });
 
-test('Notes merge preserves original history and scopes fit context to confirmed same-brand records', async () => {
-  const { mergeProfile, fitContext } = await import('./notes.mjs');
-  const base = { items: [[1, 'Sample Co', 'Plain Tee', 'M', 'Fits well']] };
-  const first = {
+test('Notes merge preserves original history and scopes fit context to confirmed same-brand records', () => {
+  const base = { items: [[1, 'Sample Co', 'Plain Tee', 'M', 'Fits well']] as RecommendInput['history'] };
+  const first: NotesItem = {
     brand: 'SampleCo',
     name: 'plain TEE',
     category: 'tops',
@@ -273,11 +283,14 @@ test('Notes merge preserves original history and scopes fit context to confirmed
   };
   const notes = {
     sizes: {},
-    brand_rules: [{ brand: 'SampleCo' }, { brand: 'Another' }],
-    items: [first, { ...first, name: 'New', verdict: 'unconfirmed' }, { ...first, brand: 'Another' }],
+    brand_rules: [
+      { brand: 'SampleCo', category: 'tops' as const, rule: '', confidence: 'medium' as const, size: '' },
+      { brand: 'Another', category: 'tops' as const, rule: '', confidence: 'medium' as const, size: '' },
+    ],
+    items: [first, { ...first, name: 'New', verdict: 'unconfirmed' as const }, { ...first, brand: 'Another' }],
   };
   const result = mergeProfile(base, notes, 'Notes');
-  assert.equal(base.items.length, 1);
+  assert.equal(base.items!.length, 1);
   assert.equal(result.items.length, 3);
   assert.equal(result.items[1][10], 'Notes');
   assert.equal(result.items[0][4], 'Fits well');
@@ -295,7 +308,11 @@ test('usual size matches store labels and compares garment measurements without 
       { size: '40 – M', values: ['42'] },
     ],
   });
-  const input = { id: 2, baseline: ['S–M'], product: { sizes: ['M - 40', 'S - 38'], charts: [chart] } };
+  const input: RecommendInput = {
+    id: 2,
+    baseline: ['S–M'],
+    product: { sizes: ['M - 40', 'S - 38'], charts: [chart] },
+  };
   const r = recommend(input);
   assert.equal(r.method, 'usual size');
   assert.equal(r.confidence, 'low');
@@ -311,7 +328,7 @@ test('usual size matches store labels and compares garment measurements without 
 
 test('usual sizes use exact inseams before waist-only labels and strip shoe prefixes', () => {
   const baseline = ['S', '30×32', 'M 9.5'];
-  const pick = (id, sizes) => recommend({ id, baseline, product: { sizes } }).size;
+  const pick = (id: number, sizes: string[]) => recommend({ id, baseline, product: { sizes } }).size;
   assert.equal(pick(5, ['30', 'W30 L30', 'W30 L32']), 'W30 L32');
   assert.equal(pick(5, ['30x30', '30']), '30');
   assert.equal(recommend({ id: 5, baseline: ['', '30×36'], product: { sizes: ['30'] } }).preview, '30×36');
@@ -321,7 +338,7 @@ test('usual sizes use exact inseams before waist-only labels and strip shoe pref
 });
 
 test('exact fit, rule and consistent brand history take precedence over usual size', () => {
-  const input = {
+  const input: RecommendInput = {
     id: 2,
     product: { brand: 'Example', name: 'First' },
     baseline: ['XS'],
@@ -334,8 +351,8 @@ test('exact fit, rule and consistent brand history take precedence over usual si
   assert.equal(recommend(input).size, 'M');
   input.product.name = 'New';
   assert.equal(recommend(input).size, 'S');
-  input.brandRules[0].size = '';
+  input.brandRules![0].size = '';
   assert.equal(recommend(input).size, 'M');
-  input.history.pop();
+  input.history!.pop();
   assert.equal(recommend(input).size, 'XS');
 });

@@ -7,7 +7,12 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/studio.css" />
     <script type="importmap">
-      { "imports": { "three": "/three.module.js" } }
+      {
+        "imports": {
+          "three": "/three.module.js",
+          "three/examples/jsm/": "/three-jsm/"
+        }
+      }
     </script>
   </head>
   <body>
@@ -97,6 +102,6 @@
       <div id="contents"></div>
     </dialog>
     <div id="toast" role="status" hidden></div>
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/client/app.js"></script>
   </body>
 </html>
