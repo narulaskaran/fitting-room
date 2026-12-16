@@ -1036,48 +1036,106 @@ h3.gap {
   color: white;
 }
 .weighing #viewtools {
-  width: min(360px, 96%);
+  width: min(400px, 96%);
   gap: 7px;
-  bottom: 8px;
+  bottom: 14px;
 }
 .weighing #hint {
   display: none;
 }
 #stage.weighing #viewport {
-  inset: 46px 0 180px;
+  inset: 46px 0 214px;
 }
 #weightPanel {
   width: 100%;
-  padding: 8px 14px;
-  background: #fffffff2;
-  border-radius: 16px;
-  box-shadow: 0 2px 6px #2222;
+  padding: 9px 15px 6px;
+  background: #fffffff5;
+  border: 1px solid #fff;
+  border-radius: 20px;
+  box-shadow: 0 5px 20px #252c2214;
+  font-variant-numeric: tabular-nums;
+}
+.weighing .toolbar {
+  display: none;
+}
+.weightViews, .weightActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.weightViews {
+  background: var(--soft);
+  padding: 3px;
+  border-radius: 13px;
+}
+.weightViews button {
+  flex: 1;
+  padding: 6px;
+}
+.weightViews button[aria-pressed='true'], #weightBefore[aria-pressed='true'] {
+  background: var(--pine);
+  color: white;
 }
 .weightFields {
   display: grid;
   grid-template-columns: 1fr 1fr auto auto;
   align-items: end;
   gap: 8px;
+  margin-top: 8px;
 }
 .weightFields label {
   min-width: 0;
+  color: var(--muted);
 }
-#weightPanel input[type='number'], #weightUnit, #weightReset {
-  margin: 2px 0 0;
-  padding: 4px 6px;
+#weightPanel input[type='number'], #weightUnit {
+  margin: 1px 0 0;
+  padding: 3px 6px;
   height: 32px;
+  color: var(--pine);
+  font-size: 16px;
 }
-#weightPanel small {
+#weightDelta {
+  font-size: 13px;
+  color: var(--pine);
+  font-weight: 600;
+  text-align: right;
+  min-width: 58px;
+  line-height: 32px;
+}
+#weightRange {
+  appearance: none;
+  height: 30px;
+  margin: 3px 0 0;
   display: block;
-  text-align: center;
+  background:
+    linear-gradient(#859789, #859789) center / 2px 12px no-repeat,
+    linear-gradient(to right, var(--line) var(--start), var(--pine) var(--start) var(--end), var(--line) var(--end)) center / 100% 5px no-repeat;
+  cursor: grab;
+}
+#weightRange::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  background: var(--pine);
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px #0004;
+}
+.weightActions button {
+  padding: 6px;
+  font-size: 12px;
+  color: var(--pine);
+}
+.weightActions small {
   font-size: 11px;
+}
+.weightActions button:disabled {
+  opacity: .5;
+  cursor: default;
 }
 @media (max-width: 800px) {
   main:has(.weighing) {
     grid-template-rows: 75% 25%;
-  }
-  #stage.weighing #viewport {
-    bottom: 168px;
   }
   #stage.split #comparelabel {
     position: absolute;
@@ -1085,11 +1143,53 @@ h3.gap {
     left: 0;
   }
 }
-@media (max-height: 500px) {
+@media (max-height: 500px) and (min-width: 560px) {
   #stage.weighing #viewport {
-    inset: 40px 0 118px;
+    inset: 38px min(52%, 345px) 0 0;
   }
-  .weighing .toolbar {
+  .weighing #viewtools {
+    width: min(52%, 345px);
+    left: auto;
+    right: 4px;
+    bottom: 5px;
+    transform: none;
+  }
+}
+
+#weightPanel:not(.currentView) #weightTarget:enabled,
+#weightPanel.currentView #weightBase {
+  background: #eef5ee;
+  border-color: #86a68a;
+  font-weight: 600;
+}
+#weightRange:focus:not(:focus-visible) {
+  outline: none;
+}
+#weightRange:focus-visible {
+  outline: 2px solid #86a68a;
+  border-radius: 8px;
+}
+@media (max-width: 480px) and (min-height: 501px) {
+  #weightPanel {
+    padding: 6px 10px 4px;
+  }
+  .weighing #viewtools {
+    bottom: 6px;
+  }
+  #stage.weighing #viewport {
+    bottom: 182px;
+  }
+}
+
+@media (max-height: 500px) {
+  body:has(.weighing) main {
+    display: block;
+  }
+  #stage.weighing {
+    height: 100%;
+    min-height: 260px;
+  }
+  body:has(.weighing) aside {
     display: none;
   }
 }

@@ -1,6 +1,6 @@
 import { byId } from './dom.js';
 import { refs } from './storage.js';
-import { previewWeight } from './viewer.js';
+import { frame, previewWeight } from './viewer.js';
 
 export function initWeightPreview(): void {
   const toggle = byId('weight');
@@ -10,6 +10,12 @@ export function initWeightPreview(): void {
   const target = byId<HTMLInputElement>('weightTarget');
   const range = byId<HTMLInputElement>('weightRange');
   const reset = byId<HTMLButtonElement>('weightReset');
+  const before = byId<HTMLButtonElement>('weightBefore');
+  const delta = byId('weightDelta');
+  let showCurrent = false;
+  for (const button of panel.querySelectorAll<HTMLButtonElement>('[data-weight-view]')) {
+    button.onclick = () => frame(button.dataset.weightView as 'full' | 'face' | 'profile');
+  }
   const factor = () => unit.value === 'kg' ? 0.45359237 : 1;
   const display = (lb: number) => String(Math.round(lb * factor() * 10) / 10);
   let current = refs().weightLb ?? 0;
@@ -17,9 +23,19 @@ export function initWeightPreview(): void {
   let pending = 0;
   unit.value = refs().unit === 'cm' ? 'kg' : 'lb';
 
-  function apply(): void {
+  function apply(compare = false): void {
+    showCurrent = compare;
+    const diff = Math.round((preview - current) * factor() * 10) / 10;
+    delta.textContent = current ? (diff > 0 ? '+' : '') + diff + ' ' + unit.value : '—';
+    panel.classList.toggle('currentView', compare);
+    before.disabled = reset.disabled = !diff;
+    before.setAttribute('aria-pressed', String(compare));
+    before.textContent = compare ? 'See preview' : 'See current';
+    const percent = current ? 50 + 200 * (preview / current - 1) : 50;
+    range.style.setProperty('--start', Math.min(50, percent) + '%');
+    range.style.setProperty('--end', Math.max(50, percent) + '%');
     cancelAnimationFrame(pending);
-    pending = requestAnimationFrame(() => previewWeight(current && !panel.hidden ? preview / current : 1));
+    pending = requestAnimationFrame(() => previewWeight(current && !panel.hidden && !showCurrent ? preview / current : 1));
   }
 
   function sync(): void {
@@ -43,7 +59,7 @@ export function initWeightPreview(): void {
     sync();
   };
   range.oninput = () => {
-    preview = range.valueAsNumber / factor();
+    preview = range.value === base.value ? current : range.valueAsNumber / factor();
     sync();
   };
   target.oninput = () => {
@@ -57,6 +73,7 @@ export function initWeightPreview(): void {
     preview = target.value ? Math.max(current * 0.75, Math.min(current * 1.25, target.valueAsNumber / factor())) : current;
     sync();
   };
+  before.onclick = () => apply(!showCurrent);
   reset.onclick = () => {
     preview = current;
     sync();
@@ -69,5 +86,7 @@ export function initWeightPreview(): void {
     base.value = current ? display(current) : '';
     sync();
     if (!panel.hidden && !current) base.focus();
+    if (panel.hidden) frame('full');
+    else if (!panel.querySelector('[aria-pressed="true"][data-weight-view]')) frame('full');
   };
 }
