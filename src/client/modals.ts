@@ -1,5 +1,5 @@
 import { escapeHtml, formatNumber } from '../shared/html.js';
-import { bodyFields, cleanShape, neutralShape, shapeFromBody, styles } from '../shared/sizing.js';
+import { bodyFields, cleanShape, neutralShape, shapeFromBody } from '../shared/sizing.js';
 import type {
   BodyShape,
   FitCheckRecord,
@@ -12,7 +12,6 @@ import type {
 import { bodyInputs, myBody, setShape, shapeFromMeasurements, suggestSize } from './body.js';
 import {
   byId,
-  compactCanvas,
   CONF_TEXT,
   formatPrice,
   hostOf,
@@ -28,7 +27,7 @@ import {
 } from './dom.js';
 import { labels } from './fit.js';
 import { removeSaved, savedShape, saveTryon, shelf } from './storage.js';
-import { capture, ready } from './viewer.js';
+export { openSaveLook, openSavedLooks } from './looks.js';
 
 export interface ModalContext {
   profile: ProfileData;
@@ -120,8 +119,8 @@ export function recordFit(ctx: ModalContext): void {
     'Record a try-on',
     `<form id="log">
     <p>Only record pieces you have actually tried. Your notes appear in My fit.</p>
-    <label>Brand<input required id="brand" maxlength="42" placeholder="Brand" value="${escapeHtml(item.product?.brand || '')}"></label>
-    <label>Product or style<input required id="model" maxlength="80" value="${escapeHtml(item.product?.name || item.name || '')}"></label>
+    <label>Brand<input required pattern=".*\\S.*" id="brand" maxlength="42" placeholder="Brand" value="${escapeHtml(item.product?.brand || '')}"></label>
+    <label>Product or style<input required pattern=".*\\S.*" id="model" maxlength="80" value="${escapeHtml(item.product?.name || item.name || '')}"></label>
     <div class="pair"><label>Size<select id="worn">${optionsHtml(labels(item.id, item.size), item.size)}</select></label>
     <label>Fit<select id="verdict">${optionsHtml(['Fits well', 'Too small', 'Too big', 'Too short', 'Too long', 'Mixed fit'], 'Fits well')}</select></label></div>
     <label>Notes<input id="feedback" placeholder="Room in shoulders, length, fabric…" maxlength="200"></label>
@@ -405,92 +404,6 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
         if (!(await removeSaved(list[Number(b.dataset.drop)].url, 'products'))) return;
         await ctx.refreshCounts();
         void openShortlist(ctx);
-      };
-    });
-}
-
-export async function openSaveLook(ctx: ModalContext): Promise<void> {
-  await ready;
-  const look = ctx.getLook();
-  popup(
-    'Save look',
-    `<form id="saveform"><label>Look name<input id="lookname" required maxlength="70" value="${escapeHtml(look[0].name || styles[look[0].id])} + ${escapeHtml(styles[look[1].id])}"></label>
-  <small>Includes size charts and sampled fabrics. In comparison mode, the right outfit is saved.</small><button class="wide primary">Save look</button></form>`,
-  );
-  const nameInput = byId<HTMLInputElement>('lookname');
-  nameInput.select();
-  byId<HTMLFormElement>('saveform').onsubmit = async (e) => {
-    e.preventDefault();
-    const snap = capture();
-    const w = ctx.getAnchor() ? snap.width / 2 : snap.width;
-    const canvas = document.createElement('canvas');
-    canvas.width = 170;
-    canvas.height = 220;
-    const width = Math.min(w, snap.height * 0.77);
-    canvas
-      .getContext('2d')!
-      .drawImage(snap, snap.width - w + (w - width) / 2, 0, width, snap.height, 0, 0, 170, 220);
-    try {
-      await shelf('put', {
-        id: Date.now(),
-        name: nameInput.value,
-        look: ctx.getLook().map((item) => ctx.saveReference(item)),
-        pic: compactCanvas(canvas, 170, 220),
-      });
-      await ctx.refreshCounts();
-      modal().close();
-      toast('Look saved');
-    } catch {
-      modal().close();
-      toast('Could not save.');
-    }
-  };
-}
-
-export async function openSavedLooks(ctx: ModalContext): Promise<void> {
-  const list = (await shelf('getAll')).reverse();
-  popup(
-    'Saved looks',
-    list.length
-      ? list
-          .map(
-            (l, i) => `<div class="row"><img class="lookpic" src="${l.pic}" alt=""><div class="grow"><strong>${escapeHtml(l.name)}</strong>
-  <small>${l.look.map((x) => escapeHtml(styles[x.id] + ' ' + x.size)).join(' · ')}</small>
-  <div><button class="link" data-load="${i}">Wear</button> &nbsp; <button class="link" data-compare="${i}">Compare</button></div></div>
-  <button title="Delete" class="circle" data-delete="${i}">${icon('close')}</button></div>`,
-          )
-          .join('')
-      : '<p>Try an outfit, then use Save look to keep it here.</p>',
-  );
-
-  modalBody()
-    .querySelectorAll<HTMLButtonElement>('[data-load]')
-    .forEach((b) => {
-      b.onclick = () => {
-        ctx.setAnchor(null);
-        ctx.setLook(list[Number(b.dataset.load)].look.map((item) => ctx.restoreReference(item)));
-        modal().close();
-      };
-    });
-  modalBody()
-    .querySelectorAll<HTMLButtonElement>('[data-compare]')
-    .forEach((b) => {
-      b.onclick = () => {
-        ctx.setAnchor(list[Number(b.dataset.compare)].look.map((item) => ctx.restoreReference(item)));
-        ctx.update();
-        modal().close();
-        toast('Saved look on the left · current on the right');
-      };
-    });
-  modalBody()
-    .querySelectorAll<HTMLButtonElement>('[data-delete]')
-    .forEach((b) => {
-      b.onclick = async () => {
-        if (confirm('Delete this saved look?')) {
-          if (!(await removeSaved(list[Number(b.dataset.delete)].id))) return;
-          await ctx.refreshCounts();
-          void openSavedLooks(ctx);
-        }
       };
     });
 }

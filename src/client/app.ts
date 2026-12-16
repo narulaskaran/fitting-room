@@ -238,16 +238,19 @@ async function fetchProduct(url: string, text?: string): Promise<void> {
     error ||= 'The studio server could not be reached.';
   }
   if (token !== fetchToken) return;
-  const watching = dlg.open && maybeById('steps') === steps;
+  const isCurrentProgress = () => dlg.open && maybeById('steps') === steps;
   if (product) {
     const saved = await keepProduct(product).then(
       () => true,
       () => false,
     );
-    if (watching) importPhoto(ctx, null, product);
+    // The user may have opened another product or dialog during the save.
+    if (token !== fetchToken) return;
+    if (isCurrentProgress()) importPhoto(ctx, null, product);
     else if (saved) toast('Saved to Considering · ' + (product.name || hostOf(url)));
-    byId<HTMLInputElement>('link').value = '';
-  } else if (watching) {
+    const link = byId<HTMLInputElement>('link');
+    if (link.value.trim() === url) link.value = '';
+  } else if (isCurrentProgress()) {
     modalBody().innerHTML = `<p class="warn">${escapeHtml(error || 'Nothing useful was found on that page.')}</p>
     <form id="pasteform"><label>Paste the size chart or product details instead
     <textarea id="pastetext" rows="8" required maxlength="60000" placeholder="On the store page, copy the size chart (and the product name) and paste it here."></textarea></label>
@@ -323,13 +326,30 @@ function productGuide(item: LookItem): void {
   const chartBtn = maybeById('chart');
   if (chartBtn) chartBtn.onclick = openChart;
   byId('historyLink').onclick = () => openFit(ctx);
-  byId('logfit').onclick = () => recordFit(ctx);
-  byId('focus').innerHTML = icon((['tee', 'pants', 'shoe'] as const)[group]);
-  update();
+}
+
+function setPressedButtons(container: ParentNode, isPressed: (button: HTMLButtonElement) => boolean): void {
+  container.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+    button.setAttribute('aria-pressed', String(isPressed(button)));
+  });
 }
 
 function render(): void {
   const item = look[group];
+  renderCategories();
+  renderStyles(item);
+  renderReference(item);
+  renderColors(item);
+  renderPatterns(item);
+  renderSizes(item);
+  byId('logfit').onclick = () => recordFit(ctx);
+  byId('focus').innerHTML = icon((['tee', 'pants', 'shoe'] as const)[group]);
+  if (item.product) productGuide(item);
+  else basicGuide(item);
+  update();
+}
+
+function renderCategories(): void {
   [...byId('tabs').children].forEach((b, i) => {
     b.classList.toggle('on', group === i);
     b.setAttribute('aria-pressed', String(group === i));
@@ -338,7 +358,9 @@ function render(): void {
       render();
     };
   });
+}
 
+function renderStyles(item: LookItem): void {
   const optionsEl = byId('options');
   optionsEl.innerHTML = styles
     .map((name, id) =>
@@ -353,9 +375,13 @@ function render(): void {
       if (item.id === nextId) return;
       look[group] = makeItem(nextId);
       render();
+      byId('options').querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
     };
   });
+  setPressedButtons(optionsEl, (button) => Number(button.dataset.id) === item.id);
+}
 
+function renderReference(item: LookItem): void {
   const refEl = byId('reference');
   refEl.innerHTML = item.name
     ? `<div class="row">${item.pic ? `<img alt="" src="${item.pic}">` : ''}<div class="grow"><strong>${escapeHtml(item.name)}</strong>
@@ -367,7 +393,9 @@ function render(): void {
       render();
     };
   }
+}
 
+function renderColors(item: LookItem): void {
   byId('tone').textContent = Object.keys(colors).find((k) => colors[k] === item.color) || item.color;
   const colorsEl = byId('colors');
   colorsEl.innerHTML =
@@ -387,8 +415,10 @@ function render(): void {
     b.onclick = () => {
       tint(b.dataset.c!);
       render();
+      byId('colors').querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
     };
   });
+  setPressedButtons(colorsEl, (button) => button.dataset.c === item.color);
   const customInput = byId('custom').firstChild as HTMLInputElement;
   customInput.oninput = () => {
     tint(customInput.value);
@@ -396,7 +426,9 @@ function render(): void {
     update();
   };
   customInput.onchange = render;
+}
 
+function renderPatterns(item: LookItem): void {
   const patterns: PatternName[] = [
     'Solid',
     'Stripe',
@@ -413,8 +445,10 @@ function render(): void {
     b.onclick = () => {
       item.pattern = b.textContent as PatternName;
       render();
+      byId('fabric').querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
     };
   });
+  setPressedButtons(fabricEl, (button) => button.textContent === item.pattern);
   const scaleInput = maybeById<HTMLInputElement>('scale');
   if (scaleInput) {
     scaleInput.oninput = () => {
@@ -422,7 +456,9 @@ function render(): void {
       update();
     };
   }
+}
 
+function renderSizes(item: LookItem): void {
   const pants = group === 1 && item.id !== 7;
   const sizes = labels(item.id, item.size);
   if (pants) for (let i = 0; i < sizes.length; i++) sizes[i] = sizes[i].split('×')[0];
@@ -442,13 +478,15 @@ function render(): void {
     }</div>
     ${pants ? `<label style="margin-top:12px">Leg shape<select id="cut">${optionsHtml(['Tapered', 'Regular', 'Wide'], ['Tapered', 'Regular', 'Wide'][item.cut])}</select></label>` : ''}`;
 
-  const onSizeChange = () => {
+  const onSizeChange = (event: Event) => {
     item.size =
       byId<HTMLSelectElement>('size').value +
       (pants ? '×' + byId<HTMLSelectElement>('inseam').value : '');
     const cutSel = maybeById<HTMLSelectElement>('cut');
     if (cutSel) item.cut = cutSel.selectedIndex;
+    const id = (event.currentTarget as HTMLSelectElement).id;
     render();
+    byId(id).focus({ preventScroll: true });
   };
   sizesEl.querySelectorAll<HTMLSelectElement>('select').forEach((s) => (s.onchange = onSizeChange));
 
@@ -463,12 +501,9 @@ function render(): void {
       update();
     };
   }
+}
 
-  if (item.product) {
-    productGuide(item);
-    return;
-  }
-
+function basicGuide(item: LookItem): void {
   const [title, note] = advice(item, group, profile);
   const check = measured(item, group);
   const resultHtml = [check.summary, check.delta]
@@ -477,11 +512,8 @@ function render(): void {
     .join('');
   byId('guide').innerHTML = `<h3>${icon('ruler')}${escapeHtml(title)}</h3><p>${escapeHtml(note)}</p>${resultHtml}
     <div class="between"><button id="chart">${item.chart ? 'Review comparison' : 'Check size chart'} ${icon('arrow')}</button><button id="historyLink">Fit history</button></div>`;
-  byId('logfit').onclick = () => recordFit(ctx);
-  byId('focus').innerHTML = icon((['tee', 'pants', 'shoe'] as const)[group]);
   byId('chart').onclick = openChart;
   byId('historyLink').onclick = () => openFit(ctx);
-  update();
 }
 
 // ---------- Initial wiring ----------
