@@ -38,15 +38,8 @@ export function isPublicAddress(ip: string): boolean {
   const s = ip.toLowerCase();
   const mapped = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
   if (mapped) return !privateV4(mapped[1]);
-  return !(
-    s === '::' ||
-    s === '::1' ||
-    /^f[cd]/.test(s) ||
-    /^fe[89ab]/.test(s) ||
-    s.startsWith('ff') ||
-    s.startsWith('64:ff9b') ||
-    s.startsWith('2001:db8')
-  );
+  // Only global unicast. Mapped, tunnelled and translated forms could lead to a private host.
+  return /^[23][0-9a-f]{3}:/.test(s) && !/^(2001:(0{0,4}:|db8)|2002:)/.test(s);
 }
 
 type LookupCallback = (

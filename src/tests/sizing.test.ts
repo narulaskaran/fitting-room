@@ -247,9 +247,24 @@ test('only public web addresses can be fetched', () => {
     '::1',
     'fd00::1',
     '::ffff:127.0.0.1',
+    // The same host written as hex, and forms that tunnel or translate to one.
+    '::ffff:7f00:1',
+    '::ffff:0:127.0.0.1',
+    '::7f00:1',
+    '64:ff9b::7f00:1',
+    '2002:7f00:1::',
+    '2001::1',
+    '2001:0:1::1',
+    '2001:0000:1::1',
+    '2001:db8::1',
+    'fe80::1',
+    'ff02::1',
   ]) {
     assert.equal(isPublicAddress(ip), false, ip);
   }
+  assert.equal(isPublicAddress('2606:4700:4700::1111'), true);
+  assert.equal(isPublicAddress('2001:4860:4860::8888'), true);
+  assert.throws(() => checkUrl('http://[::ffff:7f00:1]/'));
   assert.throws(() => checkUrl('file:///etc/passwd'));
   assert.throws(() => checkUrl('http://127.0.0.1/'));
   assert.throws(() => checkUrl('https://example.com:8443/'));

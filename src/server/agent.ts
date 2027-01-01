@@ -62,25 +62,24 @@ export const describe = (): AiStatusDescription | null => {
   return mode ? { mode, model: modelFor(mode), effort: EFFORT } : null;
 };
 
-// The CLIs run as fresh top-level sessions, not as children of whatever agent started this server.
-function cleanEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const k of [
-    'CLAUDECODE',
-    'CLAUDE_CODE_ENTRYPOINT',
-    'CLAUDE_CODE_SESSION_ID',
-    'CLAUDE_CODE_CHILD_SESSION',
-    'CLAUDE_CODE_MESSAGING_SOCKET',
-    'CLAUDE_CODE_MESSAGING_TOKEN',
-    'CLAUDE_CODE_TASK_LIST_ID',
-    'CLAUDE_PID',
-    'CODEX_THREAD_ID',
-    'CODEX_SESSION_ID',
-  ]) {
-    delete env[k];
-  }
-  return env;
-}
+// Product pages and photos reach these processes. Each CLI gets what it needs to start,
+// connect and sign in to its own provider. Every other variable stays here.
+const COMMON_ENV = [
+  'PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+];
+const CLI_ENV = {
+  codex: ['CODEX_HOME', 'CODEX_API_KEY'],
+  claude: ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'],
+} as const;
+type Cli = keyof typeof CLI_ENV;
+const modelEnv = (cli: Cli): NodeJS.ProcessEnv =>
+  Object.fromEntries([...COMMON_ENV, ...CLI_ENV[cli]].flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
+
+// Page text is untrusted, so switch off the tools that run commands, open files, browse, reach
+// accounts or start other agents. Codex keeps some built-in tools regardless, such as a script
+// runner and patches. The read-only sandbox still applies to those.
+const DISABLED_FEATURES = ['shell_tool', 'unified_exec', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation'];
 
 interface ExecResult {
   code: number | null;
@@ -90,6 +89,7 @@ interface ExecResult {
 }
 
 function exec(
+  cli: Cli,
   bin: string,
   args: string[],
   { input, cwd, timeout }: { input?: string; cwd?: string; timeout: number },
@@ -97,7 +97,7 @@ function exec(
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,
-      env: cleanEnv(),
+      env: modelEnv(cli),
       stdio: ['pipe', 'pipe', 'pipe'],
       timeout,
     });
@@ -159,6 +159,13 @@ async function viaCodex({ system, task, input, schema, images = [] }: ModelReque
       '--ephemeral',
       '--skip-git-repo-check',
       '--ignore-rules',
+      // Leaves out personal MCP servers and plugins. The login still works.
+      '--ignore-user-config',
+      ...DISABLED_FEATURES.flatMap((name) => ['-c', `features.${name}=false`]),
+      '-c',
+      'agents.enabled=false',
+      '-c',
+      'web_search="disabled"',
       '--color',
       'never',
       '--output-schema',
@@ -168,7 +175,7 @@ async function viaCodex({ system, task, input, schema, images = [] }: ModelReque
       ...files.flatMap((f) => ['-i', f]),
       system + '\n\n' + task + '\nAnswer directly from the provided material. Do not run commands.',
     ];
-    const r = await exec(bin, args, { input, cwd: dir, timeout: 300_000 });
+    const r = await exec('codex', bin, args, { input, cwd: dir, timeout: 300_000 });
     const text = await readFile(join(dir, 'out.json'), 'utf8').catch(() => '');
     if (!text.trim()) {
       throw new Error(
@@ -205,7 +212,7 @@ async function viaClaude({ system, task, input, schema, images = [] }: ModelRequ
     system,
     task,
   ];
-  const r = await exec(bin, args, { input, timeout: 180_000 });
+  const r = await exec('claude', bin, args, { input, timeout: 180_000 });
   const j = JSON.parse(r.out || '{}') as { is_error?: boolean; structured_output?: unknown; result?: string };
   if (j.is_error || !j.structured_output) throw new Error(j.result || 'No structured result');
   return j.structured_output;
