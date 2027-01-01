@@ -1,6 +1,6 @@
 # Development
 
-Use Node.js 24. Install dependencies with `npm ci`. Run `npm test` to build TypeScript and run the test suite, or `npm run typecheck` for type checking. Run `npm run build` after TypeScript edits; refresh the browser and restart Node after server changes. `npm start` serves the demo; set `PORT` to choose another port. Python is only needed for model generation.
+Use Node.js 24. Install dependencies with `npm ci`. Run `npm test` to build TypeScript and run the test suite, or `npm run typecheck` for type checking. Run `npm run build` after TypeScript edits; refresh the browser and restart Node after server changes. `npm start` builds and serves the demo at http://127.0.0.1:4173; set `PORT` to choose another port. Python is only needed for model generation.
 
 Code map:
 
