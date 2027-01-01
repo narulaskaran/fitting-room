@@ -32,6 +32,10 @@ docker compose run --rm fitting-room codex login --device-auth
 
 Or [use an OpenAI or Anthropic API key](docs/model-setup.md).
 
+## Connect an agent (optional)
+
+An AI agent on your computer can keep a shared clothing list for you: what you want, own and like. It's off until you [turn it on](docs/agents.md). The studio can't show this list yet.
+
 ## Good to know
 
 - **The 3D preview is approximate.** It can't show how fabric stretches or moves.

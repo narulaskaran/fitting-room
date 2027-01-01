@@ -1,20 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
-import { createServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import test, { type TestContext } from 'node:test';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
 import { ask } from '../server/agent.js';
 import { sameSite } from '../server/origin.js';
-
-const scratch = (t: TestContext): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'boundary-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-};
+import { scratch, startStudio } from './studio.js';
 
 // A stand-in CLI that records how it was started.
 const standIn = (dir: string, answer: string): string => {
@@ -79,29 +69,9 @@ test('only the studio itself counts as the same site', () => {
 
 test('the running studio refuses writes from other websites', async (t) => {
   const dir = scratch(t);
-  const port = await new Promise<number>((done) => {
-    const probe = createServer().listen(0, '127.0.0.1', () => {
-      const { port: free } = probe.address() as AddressInfo;
-      probe.close(() => done(free));
-    });
-  });
-  const child = spawn(process.execPath, [resolve('dist/server/serve.js')], {
-    env: { PATH: process.env.PATH, HOME: dir, PORT: String(port), FITTING_ROOM_DATA: dir, FITTING_ROOM_AI: 'off', FITTING_ROOM_NOTES: '0' }, stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  t.after(() => child.kill());
-  await new Promise<void>((done, failed) => {
-    child.stdout.once('data', () => done());
-    child.once('exit', () => failed(new Error('The studio did not start')));
-  });
-  const put = (headers: Record<string, string>) =>
-    new Promise<number>((done, failed) => {
-      const req = http.request({ port, host: '127.0.0.1', method: 'PUT', path: '/api/store/looks/1', headers: { 'X-Studio': '1', ...headers } }, (res) => {
-        res.resume();
-        done(res.statusCode!);
-      });
-      req.on('error', failed);
-      req.end(JSON.stringify({ data: { id: 1, name: 'Sample' }, updated: 1 }));
-    });
+  const { port, send } = await startStudio(t, dir);
+  const put = async (headers: Record<string, string>) =>
+    (await send('PUT', '/api/store/looks/1', { 'X-Studio': '1', ...headers }, JSON.stringify({ data: { id: 1, name: 'Sample' }, updated: 1 }))).status;
   assert.equal(await put({ Origin: 'https://shop.example.com' }), 403);
   assert.equal(await put({ 'Sec-Fetch-Site': 'cross-site' }), 403);
   assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/api/store/looks`, { headers: { 'X-Studio': '1' } })).json(), []);

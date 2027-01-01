@@ -100,6 +100,40 @@ export function check(value: unknown, schema: Schema, field = ''): unknown {
   }
 }
 
+/** Query strings carry text. Convert by the declared type, then validate as usual. */
+export function fromQuery(params: URLSearchParams, schema: Schema): Record<string, unknown> {
+  const out = new Map<string, unknown>();
+  for (const key of new Set(params.keys())) {
+    const raw = params.get(key)!;
+    if (params.getAll(key).length > 1) invalid(key, 'was given more than once');
+    const type = Object.hasOwn(schema.properties || {}, key) ? schema.properties![key].type : 'string';
+    if (type === 'integer') out.set(key, /^-?\d{1,15}$/.test(raw) ? Number(raw) : raw);
+    else if (type === 'boolean') out.set(key, raw === 'true' ? true : raw === 'false' ? false : raw);
+    else if (type === 'object') {
+      try {
+        out.set(key, JSON.parse(raw));
+      } catch {
+        invalid(key, 'expected JSON');
+      }
+    } else out.set(key, raw);
+  }
+  return Object.fromEntries(out);
+}
+
+/** The same schema as standard JSON Schema. */
+export function publish(schema: Schema): Record<string, unknown> {
+  const { nullable, values, properties, items, type, required, ...rest } = schema;
+  const out: Record<string, unknown> = { ...rest, type: nullable ? [type, 'null'] : type };
+  if (nullable && rest.enum) out.enum = [...rest.enum, null];
+  if (type === 'object') {
+    out.properties = Object.fromEntries(Object.entries(properties || {}).map(([k, v]) => [k, publish(v)]));
+    if (required?.length) out.required = required;
+    out.additionalProperties = values ? publish(values) : false;
+  }
+  if (items) out.items = publish(items);
+  return out;
+}
+
 export const text = (description: string, maxLength = 200, extra: Partial<Schema> = {}): Schema => ({
   type: 'string',
   description,

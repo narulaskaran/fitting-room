@@ -10,6 +10,8 @@ import { type AiProductReading, ask, backend, describe, fitCheck } from './agent
 import { createNotes, fitContext, mergeProfile, notesLabel } from './notes.js';
 import { extract, FetchError, readProduct, safeGet } from './product.js';
 import { sameSite } from './origin.js';
+import { Core } from './service/core.js';
+import { apiRoute, mcpRoute } from './service/http.js';
 import { InvalidRecord, openStore } from './store.js';
 
 // Compiled server lives at dist/server/serve.js; chdir to the repo root.
@@ -21,6 +23,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invali
 const personal = process.env.FITTING_ROOM_DATA ? resolve(process.env.FITTING_ROOM_DATA) : '';
 if (personal) mkdirSync(resolve(personal, 'notes'), { recursive: true, mode: 0o700 });
 const store = personal ? openStore(personal) : null;
+// The demo has no shared list. Otherwise agents stay out until agent-access.ts lets them in.
+const list = store ? new Core(store.db) : null;
 const portrait = personal ? resolve(personal, 'portrait.glb') : '';
 const avatar = portrait && existsSync(portrait) ? portrait : 'public/mannequin.glb';
 const profilePath = personal ? resolve(personal, 'fit.json') : '';
@@ -117,6 +121,11 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (personal) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
+
+  if (list && (path === '/mcp' || path.startsWith('/api/v1/'))) {
+    void (path === '/mcp' ? mcpRoute : apiRoute)(list, req, res);
+    return;
+  }
 
   // Writes store personal data or spend model time. Other websites must not trigger them.
   if (req.method !== 'GET' && req.method !== 'HEAD' && !sameSite(req.headers)) {
