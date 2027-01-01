@@ -120,6 +120,43 @@ test('unexpected input is rejected', (t) => {
   assert.equal(run('search_items').items.length, 0);
 });
 
+test('two option names that read the same are refused everywhere', (t) => {
+  const { run } = lab(t);
+  const { id } = run('create_item', { name: 'Plain Tee', options: { ' Color ': 'Blue' }, retailer_ids: { SKU: 'A1' } });
+  assert.deepEqual(run('get_item', { id }).options, { ' Color ': 'Blue' }, 'the name keeps its spelling');
+  assert.equal(run('search_items', { options: { color: 'blue' } }).items.length, 1);
+  for (const twice of [
+    { Color: 'blue', ' color ': 'green' }, { Color: 'blue', COLOR: 'blue' }, { 'Shoe size': '9', 'shoe \t size': '10' }, { Color: 'blue', 'Ｃｏｌｏｒ': 'green' },
+    { 'Col\0or': 'blue' }, { '\0': 'blue' }, { ' ': 'blue' }, { '\u3000': 'blue' },
+  ]) {
+    const label = JSON.stringify(twice);
+    assert.throws(() => run('create_item', { name: 'Other Tee', options: twice }), fails('invalid_input', 400), label);
+    assert.throws(() => run('create_item', { name: 'Other Tee', retailer_ids: twice }), fails('invalid_input', 400), label);
+    assert.throws(() => run('update_item', { id, liked: true, options: twice }, { requestId: 'edit', expectedRevision: 1 }), fails('invalid_input', 400), label);
+    assert.throws(() => run('search_items', { options: twice }), fails('invalid_input', 400), label);
+  }
+  const item = run('get_item', { id });
+  assert.deepEqual([item.revision, item.liked, item.options, item.activity.length], [1, false, { ' Color ': 'Blue' }, 1], 'a rejected edit changes nothing');
+  assert.equal(run('search_items').items.length, 1);
+  assert.equal(run('update_item', { id, options: { Color: 'Green' } }, { requestId: 'edit', expectedRevision: 1 }).revision, 2, 'the rejected key is still free');
+  assert.throws(() => run('create_item', { name: 'x', options: { color: 'green' }, retailer_ids: { ' sku': 'a1' } }), fails('possible_duplicate'));
+});
+
+test('a link filter is checked whatever the list contains', (t) => {
+  const { run } = lab(t);
+  const bad = ['bad', '', 'javascript:alert(1)', 'https://user:pw@shop.example.com/a'];
+  const check = (also: object = {}) => {
+    for (const url of bad) assert.throws(() => run('search_items', { url, ...also }), fails('invalid_input', 400), url);
+  };
+  check();
+  run('create_item', { name: 'Plain Tee', url: 'https://SHOP.example.com/p/tee?variant=1' });
+  check();
+  check({ q: 'nothing matches this' });
+  check({ archived: 'only' });
+  assert.equal(run('search_items', { url: 'https://shop.example.com/p/tee?variant=1#reviews' }).items.length, 1);
+  assert.equal(run('search_items', { url: 'https://shop.example.com/p/tee?variant=2' }).items.length, 0);
+});
+
 test('likely duplicates are reported and variants stay separate', (t) => {
   const { run } = lab(t);
   const url = 'https://shop.example.com/p/tee?variant=11&country=US#reviews';

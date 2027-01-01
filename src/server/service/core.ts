@@ -231,13 +231,6 @@ export function canonical(value: unknown): unknown {
   return value;
 }
 
-export const fold = (value: unknown): string =>
-  String(value ?? '')
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-
 /** Changed field names. Yes/no facts keep their values, everything else stays out of the log. */
 export function changes(before: Row, after: Row): Record<string, unknown> {
   const out: Record<string, unknown> = {};

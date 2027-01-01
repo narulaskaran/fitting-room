@@ -1,6 +1,6 @@
 // The shared clothing list. Saving an item never fetches its link.
-import { type Call, changes, type Core, type Doc, fold, newId, type Receipt, type Row } from './core.js';
-import { ServiceError } from './schema.js';
+import { type Call, changes, type Core, type Doc, newId, type Receipt, type Row } from './core.js';
+import { fold, ServiceError } from './schema.js';
 
 export const categories = ['tops', 'pants', 'shorts', 'shoes', 'other'] as const;
 
@@ -51,7 +51,7 @@ export function lookalikes(core: Core, item: Partial<Item>): Array<{ id: string;
   const out: Array<{ id: string; why: string }> = [];
   for (const { id, data } of core.docs<Item>('item')) {
     const options = sameOptions(data.options, item.options || {});
-    const shared = Object.entries(item.retailer_ids || {}).some(([k, v]) => Object.hasOwn(data.retailer_ids, k) && fold(data.retailer_ids[k]) === fold(v));
+    const shared = Object.entries(item.retailer_ids || {}).some(([k, v]) => Object.entries(data.retailer_ids).some(([name, own]) => fold(name) === fold(k) && fold(own) === fold(v)));
     if (shared && options) out.push({ id, why: 'retailer id' });
     else if (item.url && data.url === item.url && options) out.push({ id, why: 'link' });
     else if (fold(data.name) === fold(item.name) && fold(data.brand) === fold(item.brand) && options && !(item.url && data.url)) {
@@ -63,10 +63,11 @@ export function lookalikes(core: Core, item: Partial<Item>): Array<{ id: string;
 
 export function searchItems(core: Core, call: Call, args: Row): Row {
   const q = fold(args.q);
+  const url = args.url === undefined ? null : listingUrl(args.url as string);
   const rows = core.docs<Item>('item').filter(({ data }) => {
     if (args.archived !== 'any' && data.archived !== (args.archived === 'only')) return false;
     if (args.category && data.category !== args.category) return false;
-    if (args.url && data.url !== listingUrl(args.url as string)) return false;
+    if (url && data.url !== url) return false;
     for (const key of ['wanted', 'liked'] as const) if (args[key] !== undefined && data[key] !== args[key]) return false;
     if (args.owned !== undefined && data.owned !== ({ yes: true, no: false, unknown: null } as Record<string, unknown>)[args.owned as string]) return false;
     for (const [k, v] of Object.entries((args.options as Record<string, string>) || {})) {

@@ -31,6 +31,14 @@ export class ServiceError extends Error {
   }
 }
 
+/** Text as people compare it: case, width and spacing do not matter. */
+export const fold = (value: unknown): string =>
+  String(value ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const invalid = (field: string, message: string): never => {
   throw new ServiceError(400, 'invalid_input', `${field || 'input'}: ${message}`, { field });
 };
@@ -68,13 +76,20 @@ export function check(value: unknown, schema: Schema, field = ''): unknown {
       const out: Record<string, unknown> = {};
       const entries = Object.entries(value as Record<string, unknown>);
       if (entries.length > (schema.maxProperties ?? 60)) return invalid(field, 'has too many fields');
+      const names = new Set<string>();
       for (const [key, v] of entries) {
         if (v === undefined) continue;
         const name = field ? field + '.' + key : key;
         if (key === '__proto__') return invalid(name, 'unknown field');
         const child = Object.hasOwn(schema.properties || {}, key) ? schema.properties![key] : schema.values;
         if (!child) return invalid(name, 'unknown field');
-        if (!Object.hasOwn(schema.properties || {}, key) && (key.length > 60 || !key.trim())) return invalid(name, 'invalid name');
+        if (!Object.hasOwn(schema.properties || {}, key)) {
+          // Free names keep their spelling, but two that read the same would hide one of the values.
+          const folded = fold(key);
+          if (key.length > 60 || !folded || key.includes('\0')) return invalid(field, 'contains an invalid name');
+          if (names.has(folded)) return invalid(field, `names "${folded}" more than once`);
+          names.add(folded);
+        }
         out[key] = check(v, child, name);
       }
       for (const key of schema.required || []) {
