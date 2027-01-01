@@ -37,6 +37,8 @@ function decode<T = unknown>(row: RawDbRow | undefined): StoreRow<T> | undefined
 }
 
 export interface StudioStore {
+  /** Shared with the clothing service, so there is one private database. */
+  readonly db: DatabaseSync;
   get<T = unknown>(collection: string, id: string): StoreRow<T> | undefined;
   put<T = unknown>(collection: string, id: unknown, data: T, updated: unknown): StoreRow<T> | undefined;
   list<T = unknown>(collection: string): Array<StoreRow<T>>;
@@ -90,6 +92,7 @@ export function openStore(directory: string): StudioStore {
   }
 
   return {
+    db,
     get,
     put,
     list<T = unknown>(collection: string): Array<StoreRow<T>> {
