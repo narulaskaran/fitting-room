@@ -1,7 +1,7 @@
 // Agents reaching the shared list over HTTP and MCP, against the real server. Every value is made up.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { access, type Reply, scratch, startStudio } from './studio.js';
@@ -82,6 +82,35 @@ test('a studio with older clothing records is not started empty', async (t) => {
   assert.match(access(dir).text, /is off\. No shared list/);
   assert.equal(access(dir, 'maybe').status, 1);
   assert.equal(attempt().status, 0);
+});
+
+test('saved try-ons and fit checks alone need a review, and deleted ones do not', async (t) => {
+  for (const collection of ['tryons', 'fitchecks']) {
+    const dir = scratch(t);
+    const { send } = await startStudio(t, dir);
+    const save = async (data: unknown, updated: number) =>
+      assert.equal((await send('PUT', `/api/store/${collection}/1`, { ...json, 'X-Studio': '1' }, JSON.stringify({ data, updated }))).status, 200);
+    await save([2, 'Sample Co', 'Plain Tee', 'M', 'liked'], 1);
+    const refused = access(dir, 'on');
+    assert.equal(refused.status, 1, collection);
+    assert.match(refused.text, /need a review/);
+    await save([], 2);
+    assert.equal(access(dir, 'on').status, 0, collection);
+  }
+});
+
+test('a relative notes folder means the same to the command as to the studio', async (t) => {
+  const dir = scratch(t);
+  const { stop } = await startStudio(t, dir);
+  await stop();
+  mkdirSync(join(dir, 'elsewhere'));
+  writeFileSync(join(dir, 'elsewhere', 'list.md'), 'Plain Tee');
+  // Relative to the app's root, while the command itself is run from another folder,
+  // deep enough that the same steps up cannot land in the same place by accident.
+  const cwd = join(dir, ...Array<string>(24).fill('deeper'));
+  mkdirSync(cwd, { recursive: true });
+  const env = { FITTING_ROOM_NOTES_DIR: relative(resolve('.'), join(dir, 'elsewhere')) };
+  assert.match(access(dir, ['on'], { env, cwd }).text, /records \(notes\)/);
 });
 
 test('an item can be added, found, edited and archived over HTTP', async (t) => {

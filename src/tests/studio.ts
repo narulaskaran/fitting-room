@@ -62,7 +62,8 @@ export async function startStudio(t: TestContext, dir: string, data = true) {
 }
 
 /** The command a person runs next to the studio. */
-export function access(dir: string, ...args: string[]) {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [resolve('dist/server/agent-access.js'), ...args], { env: { PATH: process.env.PATH, HOME: dir, FITTING_ROOM_DATA: dir }, encoding: 'utf8' });
+export function access(dir: string, action: string | string[] = [], from: { env?: Record<string, string>; cwd?: string } = {}) {
+  const env = { PATH: process.env.PATH, HOME: dir, FITTING_ROOM_DATA: dir, ...from.env };
+  const { status, stdout, stderr } = spawnSync(process.execPath, [resolve('dist/server/agent-access.js'), ...[action].flat()], { env, cwd: from.cwd, encoding: 'utf8' });
   return { status, text: stdout + stderr };
 }

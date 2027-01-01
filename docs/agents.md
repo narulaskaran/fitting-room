@@ -14,7 +14,7 @@ Use `off` to stop and `status` to check. Both take effect at once, and turning a
 
 Without Docker, run the same `node` command from the checkout with `FITTING_ROOM_DATA` set to your data directory. The demo has no agent access.
 
-If your studio already has a `fit.json` or clothing notes, the command stops and changes nothing. Those records need a review first, which is not available yet.
+If your studio already has a `fit.json`, clothing notes, saved try-ons or saved fit checks, the command stops and changes nothing. Those records need a review first, which is not available yet.
 
 **There is no password.** Once access is on, any program that can reach the studio can read and change the whole list. Docker publishes the studio only to your own computer by default. Keep access off if you have [opened it to a network](deployment.md#networking) with people or devices you don't trust.
 

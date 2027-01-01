@@ -2,10 +2,14 @@
 // Lets agents use the shared list, or stops them. A running studio follows at once.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { agentsAllowed, listStarted, olderRecords, setAgents } from './service/access.js';
 import { Core } from './service/core.js';
 import { ServiceError } from './service/schema.js';
 import { openStore } from './store.js';
+
+// Relative folder settings mean the same here as in the server, which runs from the app's root.
+process.chdir(fileURLToPath(new URL('../..', import.meta.url)));
 
 const stop = (message: string): never => {
   console.error(message);
@@ -20,7 +24,7 @@ if (!existsSync(resolve(dir, 'studio.db'))) stop('No studio data there yet. Star
 const store = openStore(dir);
 try {
   const core = new Core(store.db);
-  if (action !== 'status') setAgents(core, action === 'on', () => olderRecords(dir, process.env.FITTING_ROOM_NOTES_DIR || undefined));
+  if (action !== 'status') setAgents(core, action === 'on', () => olderRecords(dir, store.db, process.env.FITTING_ROOM_NOTES_DIR || undefined));
   console.log(`Agent access is ${agentsAllowed(core) ? 'on' : 'off'}. ${listStarted(core) ? 'The shared list has been started.' : 'No shared list has been started.'}`);
   if (agentsAllowed(core)) console.log('Any program that can reach the studio can now read and change the list, at /mcp or /api/v1 on its address.');
 } catch (error) {

@@ -2,6 +2,7 @@
 // the machine itself. No web address can change this, so no page or agent can.
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import type { Core } from './core.js';
 import { ServiceError } from './schema.js';
 
@@ -9,9 +10,13 @@ export const listStarted = (core: Core): boolean => Boolean(core.meta('cutover.l
 export const agentsAllowed = (core: Core): boolean => listStarted(core) && core.meta('agents') === true;
 
 /** Older clothing records that an empty list would leave behind. */
-export function olderRecords(dir: string, notesDir = join(dir, 'notes')): string[] {
+export function olderRecords(dir: string, db: DatabaseSync, notesDir = join(dir, 'notes')): string[] {
   const found = ['fit.json', 'notes-profile.json'].filter((name) => existsSync(join(dir, name)));
   if (existsSync(notesDir) && readdirSync(notesDir).some((name) => /\.(md|txt)$/i.test(name) && !name.startsWith('.'))) found.push('notes');
+  // Deleted try-ons stay behind as empty rows, which hold nothing to review.
+  const saved = db.prepare("SELECT 1 FROM records WHERE collection=? AND data NOT IN ('[]','{}','null') LIMIT 1");
+  if (saved.get('tryons')) found.push('saved try-ons');
+  if (saved.get('fitchecks')) found.push('saved fit checks');
   return found;
 }
 
