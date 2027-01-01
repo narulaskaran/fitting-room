@@ -62,8 +62,23 @@ export async function startStudio(t: TestContext, dir: string, data = true) {
 }
 
 /** The command a person runs next to the studio. */
-export function access(dir: string, action: string | string[] = [], from: { env?: Record<string, string>; cwd?: string } = {}) {
+export function access(dir: string, action: string | string[] = [], from: From = {}) {
+  return command('agent-access.js', dir, [action].flat(), from);
+}
+
+/** The command that reviews older records. */
+export function review(dir: string, action: string | string[], from: From = {}) {
+  return command('list-review.js', dir, [action].flat(), from);
+}
+
+interface From {
+  env?: Record<string, string>;
+  cwd?: string;
+  input?: string;
+}
+
+function command(script: string, dir: string, args: string[], from: From) {
   const env = { PATH: process.env.PATH, HOME: dir, FITTING_ROOM_DATA: dir, ...from.env };
-  const { status, stdout, stderr } = spawnSync(process.execPath, [resolve('dist/server/agent-access.js'), ...[action].flat()], { env, cwd: from.cwd, encoding: 'utf8' });
+  const { status, stdout, stderr } = spawnSync(process.execPath, [resolve('dist/server', script), ...args], { env, cwd: from.cwd, input: from.input, encoding: 'utf8' });
   return { status, text: stdout + stderr };
 }

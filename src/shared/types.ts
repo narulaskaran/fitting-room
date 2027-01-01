@@ -214,6 +214,8 @@ export interface ProfileData {
   status?: 'updated' | 'unchanged' | 'cached' | 'unavailable';
   brand_rules?: BrandRule[];
   wishlist?: WishlistItem[];
+  /** The wishlist comes from the shared list rather than from files. */
+  wishlistFromList?: boolean;
   sizes?: NotesProfile['sizes'];
 }
 

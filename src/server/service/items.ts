@@ -1,4 +1,5 @@
 // The shared clothing list. Saving an item never fetches its link.
+import type { WishlistItem } from '../../shared/types.js';
 import { type Call, changes, type Core, type Doc, newId, type Receipt, type Row } from './core.js';
 import { fold, ServiceError } from './schema.js';
 
@@ -97,10 +98,20 @@ const clean = (patch: Row): Row => {
   return next;
 };
 
+/** A complete record from the given fields, tidied the same way for every writer. */
+export const toItem = (fields: Row): Item => ({ ...empty, ...clean(fields) }) as Item;
+
+/** What the studio shows as wanted, in place of wishlists read from files. */
+export const wishes = (core: Core): WishlistItem[] =>
+  core
+    .docs<Item>('item')
+    .filter(({ data }) => data.wanted && !data.archived)
+    .map(({ data }) => ({ name: data.name, brand: data.brand ?? '', url: data.url ?? '', size_hint: data.size_hint ?? '', note: data.note ?? '' }));
+
 export function createItem(core: Core, call: Call, args: Row): Receipt {
   return core.mutate('create_item', call, args, () => {
     const { allow_duplicate, ...fields } = args;
-    const data = { ...empty, ...clean(fields) } as Item;
+    const data = toItem(fields);
     const matches = allow_duplicate ? [] : lookalikes(core, data);
     if (matches.length) {
       throw new ServiceError(409, 'possible_duplicate', 'A similar item exists. Use it, or repeat with allow_duplicate.', { matches });

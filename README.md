@@ -34,7 +34,7 @@ Or [use an OpenAI or Anthropic API key](docs/model-setup.md).
 
 ## Connect an agent (optional)
 
-An AI agent on your computer can keep a shared clothing list for you: what you want, own and like. It's off until you [turn it on](docs/agents.md). The studio can't show this list yet.
+An AI agent on your computer can keep a shared clothing list for you: what you want, own and like. It's off until you [turn it on](docs/agents.md). The studio can't edit this list yet.
 
 ## Good to know
 

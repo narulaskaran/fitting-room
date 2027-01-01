@@ -29,7 +29,7 @@ export function setAgents(core: Core, on: boolean, older: () => string[]): void 
   if (!listStarted(core)) {
     const found = older();
     if (found.length) {
-      throw new ServiceError(409, 'review_first', `This studio already has clothing records (${found.join(', ')}). They need a review before a shared list can start, which this version does not offer yet. Nothing was changed.`);
+      throw new ServiceError(409, 'review_first', `This studio already has clothing records (${found.join(', ')}). Review them first with list-review.js plan. Nothing was changed.`);
     }
   }
   core.transaction(() => {

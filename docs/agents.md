@@ -1,6 +1,6 @@
 # Connect an agent
 
-Agents can keep a shared clothing list in your studio: what you want, own and like. They connect over MCP or plain HTTP. The studio page does not show this list yet.
+Agents can keep a shared clothing list in your studio: what you want, own and like. They connect over MCP or plain HTTP. The studio page can't edit this list yet.
 
 ## Turn it on
 
@@ -14,9 +14,41 @@ Use `off` to stop and `status` to check. Both take effect at once, and turning a
 
 Without Docker, run the same `node` command from the checkout with `FITTING_ROOM_DATA` set to your data directory. The demo has no agent access.
 
-If your studio already has a `fit.json`, clothing notes, saved try-ons or saved fit checks, the command stops and changes nothing. Those records need a review first, which is not available yet.
+If your studio already has a `fit.json`, clothing notes, saved try-ons or saved fit checks, the command stops and changes nothing. [Review those records](#bring-in-older-records) first.
 
 **There is no password.** Once access is on, any program that can reach the studio can read and change the whole list. Docker publishes the studio only to your own computer by default. Keep access off if you have [opened it to a network](deployment.md#networking) with people or devices you don't trust.
+
+## Bring in older records
+
+The review adds wishes and garments you have tried to the shared list. Nothing is added until you apply it. Sizing and fit advice keep using your existing files.
+
+First open the studio once in each browser you used before, so its records are on the server.
+
+```sh
+docker compose exec fitting-room node dist/server/list-review.js plan
+docker compose cp fitting-room:/data/list-review.json .
+```
+
+The file has one row per wish or garment, with its sources. Set each `decision`:
+
+| `decision` | What `apply` does |
+| --- | --- |
+| `create` | Adds `item` to the list. Edit its fields first if they are wrong |
+| `link` | Adds `item` to the existing item named in `target`, filling only what is empty |
+| `skip` | Leaves it out, and does not offer it again |
+| `defer` | Leaves it for a later review |
+
+Wishes and explicit likes start as `create`. Everything else starts as `defer`. Ownership stays unknown unless you set `owned`.
+
+```sh
+docker compose exec -T fitting-room node dist/server/list-review.js apply - < list-review.json
+```
+
+Without Docker, edit the file in the data directory and run `apply` with no `-`.
+
+`apply` stops if your records changed since `plan`. Otherwise it copies the database and private files to `backups/` in the data directory, then saves all decisions together. Applying the same file again changes nothing. The file and backups hold private data, so delete copies you don't need.
+
+From then on the studio's **Considering** view shows wanted items from the list instead of the wishlist in your files. You can run `plan` again later to decide what you deferred or to pick up new records.
 
 ## Connect
 

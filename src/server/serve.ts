@@ -10,8 +10,10 @@ import { type AiProductReading, ask, backend, describe, fitCheck } from './agent
 import { createNotes, fitContext, mergeProfile, notesLabel } from './notes.js';
 import { extract, FetchError, readProduct, safeGet } from './product.js';
 import { sameSite } from './origin.js';
+import { listStarted } from './service/access.js';
 import { Core } from './service/core.js';
 import { apiRoute, mcpRoute } from './service/http.js';
+import { wishes } from './service/items.js';
 import { InvalidRecord, openStore } from './store.js';
 
 // Compiled server lives at dist/server/serve.js; chdir to the repo root.
@@ -259,6 +261,8 @@ async function sendProfile(res: ServerResponse, refresh: boolean): Promise<void>
     res.end(
       JSON.stringify({
         ...data,
+        // Once the shared list exists it alone says what is wanted. A notes refresh cannot change that.
+        ...(list && listStarted(list) ? { wishlist: wishes(list), wishlistFromList: true } : {}),
         notesEnabled: Boolean(notes),
         notesPending: Boolean(notes?.pending),
         notesLabel,
