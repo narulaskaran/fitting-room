@@ -50,7 +50,7 @@ CREATE INDEX IF NOT EXISTS svc_activity_id ON svc_activity(kind, id);
 export class Core {
   readonly db: DatabaseSync;
   readonly now: () => number;
-  private installed: boolean;
+  private installed = false;
   private depth = 0;
 
   constructor(db: DatabaseSync, now: () => number = Date.now) {
@@ -58,7 +58,7 @@ export class Core {
     this.now = now;
     // Another connection may be in the middle of a write.
     db.exec('PRAGMA busy_timeout=5000');
-    this.installed = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='svc_meta'").get());
+    this.installed = this.ready;
   }
 
   /** Tables appear only once the person starts a shared list, so an untouched studio stays untouched. */
@@ -70,7 +70,9 @@ export class Core {
     this.installed = true;
   }
 
+  /** Looked up until true, because the list can be started by another process while the studio runs. */
   get ready(): boolean {
+    this.installed ||= Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='svc_meta'").get());
     return this.installed;
   }
 
@@ -105,9 +107,13 @@ export class Core {
   }
 
   meta<T>(key: string): T | undefined {
-    if (!this.installed) return undefined;
+    if (!this.ready) return undefined;
     const row = this.get('SELECT value FROM svc_meta WHERE key=?', key);
     return row ? (JSON.parse(row.value as string) as T) : undefined;
+  }
+
+  setMeta(key: string, value: unknown): void {
+    this.run('INSERT INTO svc_meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, JSON.stringify(value));
   }
 
   /** Keyed digest: receipts and cursors never expose what was submitted. */

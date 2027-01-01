@@ -1,0 +1,37 @@
+// Whether agents may use the shared list. Off until the person turns it on from
+// the machine itself. No web address can change this, so no page or agent can.
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Core } from './core.js';
+import { ServiceError } from './schema.js';
+
+export const listStarted = (core: Core): boolean => Boolean(core.meta('cutover.list'));
+export const agentsAllowed = (core: Core): boolean => listStarted(core) && core.meta('agents') === true;
+
+/** Older clothing records that an empty list would leave behind. */
+export function olderRecords(dir: string, notesDir = join(dir, 'notes')): string[] {
+  const found = ['fit.json', 'notes-profile.json'].filter((name) => existsSync(join(dir, name)));
+  if (existsSync(notesDir) && readdirSync(notesDir).some((name) => /\.(md|txt)$/i.test(name) && !name.startsWith('.'))) found.push('notes');
+  return found;
+}
+
+/** Turning access on starts an empty list the first time. Turning it off keeps every record. */
+export function setAgents(core: Core, on: boolean, older: () => string[]): void {
+  if (!on) {
+    if (listStarted(core)) core.setMeta('agents', false);
+    return;
+  }
+  if (!listStarted(core)) {
+    const found = older();
+    if (found.length) {
+      throw new ServiceError(409, 'review_first', `This studio already has clothing records (${found.join(', ')}). They need a review before a shared list can start, which this version does not offer yet. Nothing was changed.`);
+    }
+  }
+  core.transaction(() => {
+    if (!listStarted(core)) {
+      core.install();
+      core.setMeta('cutover.list', { from: 'empty', at: core.iso() });
+    }
+    core.setMeta('agents', true);
+  });
+}

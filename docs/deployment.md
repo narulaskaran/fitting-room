@@ -28,4 +28,6 @@ The server fetches only public internet addresses on standard ports, so pasted l
 
 The app has no authentication. Keep the default loopback publication unless everyone with network access is trusted. For LAN access, replace `127.0.0.1` in the Compose port mapping with the host's LAN address, set `FITTING_ROOM_ALLOWED_HOSTS` in `.env` to comma-separated client names or addresses, and run `docker compose up -d`. A bare host permits any port; include a port to restrict it. Host validation does not authenticate clients; restrict access with a firewall.
 
+[Agent access](agents.md), once turned on, follows the same rules: anyone who can reach the studio can read and change the shared list. Keep it off on a shared network.
+
 Node binds to loopback by default. The image sets `FITTING_ROOM_HOST=0.0.0.0` for bridge traffic. Avoid host networking with that setting. On Linux, a private Node deployment with a data directory and Tailscale CLI can set `FITTING_ROOM_TAILSCALE=1` to bind only loopback and the Tailscale IPv4 address and allow devices belonging to the same user. Restart after devices change.
