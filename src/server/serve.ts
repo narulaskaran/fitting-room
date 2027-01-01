@@ -9,6 +9,7 @@ import type { NormalizedChart, Product, ProfileData } from '../shared/types.js';
 import { type AiProductReading, ask, backend, describe, fitCheck } from './agent.js';
 import { createNotes, fitContext, mergeProfile, notesLabel } from './notes.js';
 import { extract, FetchError, readProduct, safeGet } from './product.js';
+import { sameSite } from './origin.js';
 import { InvalidRecord, openStore } from './store.js';
 
 // Compiled server lives at dist/server/serve.js; chdir to the repo root.
@@ -116,6 +117,13 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (personal) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
+
+  // Writes store personal data or spend model time. Other websites must not trigger them.
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !sameSite(req.headers)) {
+    req.resume();
+    res.writeHead(403).end();
+    return;
+  }
 
   const refresh = Boolean(path === '/api/notes' && req.method === 'POST' && notes);
   if (path === '/profile' || refresh) {

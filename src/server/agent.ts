@@ -62,25 +62,23 @@ export const describe = (): AiStatusDescription | null => {
   return mode ? { mode, model: modelFor(mode), effort: EFFORT } : null;
 };
 
-// The CLIs run as fresh top-level sessions, not as children of whatever agent started this server.
-function cleanEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const k of [
-    'CLAUDECODE',
-    'CLAUDE_CODE_ENTRYPOINT',
-    'CLAUDE_CODE_SESSION_ID',
-    'CLAUDE_CODE_CHILD_SESSION',
-    'CLAUDE_CODE_MESSAGING_SOCKET',
-    'CLAUDE_CODE_MESSAGING_TOKEN',
-    'CLAUDE_CODE_TASK_LIST_ID',
-    'CLAUDE_PID',
-    'CODEX_THREAD_ID',
-    'CODEX_SESSION_ID',
-  ]) {
-    delete env[k];
-  }
-  return env;
-}
+// Product pages and photos reach these processes. Pass on what a login and a network
+// connection need, and nothing about this installation or the agent that started it.
+const PASS = [
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TZ', 'TMPDIR', 'TERM', 'CODEX_HOME', 'CODEX_API_KEY', 'CLAUDE_CONFIG_DIR',
+  'CLAUDE_CODE_OAUTH_TOKEN', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+];
+const PASS_PREFIX = ['LC_', 'XDG_', 'OPENAI_', 'ANTHROPIC_', 'AWS_', 'AZURE_', 'GOOGLE_', 'CLOUD_ML_', 'CLAUDE_CODE_USE_'];
+const modelEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => {
+      const key = name.toUpperCase();
+      return PASS.includes(key) || PASS_PREFIX.some((p) => key.startsWith(p));
+    }),
+  );
+
+// Page text is untrusted. Without tools it can only influence its own answer.
+const NO_TOOLS = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent'];
 
 interface ExecResult {
   code: number | null;
@@ -97,7 +95,7 @@ function exec(
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,
-      env: cleanEnv(),
+      env: modelEnv(),
       stdio: ['pipe', 'pipe', 'pipe'],
       timeout,
     });
@@ -159,6 +157,11 @@ async function viaCodex({ system, task, input, schema, images = [] }: ModelReque
       '--ephemeral',
       '--skip-git-repo-check',
       '--ignore-rules',
+      // Leaves out personal MCP servers and plugins. The login still works.
+      '--ignore-user-config',
+      ...NO_TOOLS.flatMap((name) => ['-c', `features.${name}=false`]),
+      '-c',
+      'web_search="disabled"',
       '--color',
       'never',
       '--output-schema',
