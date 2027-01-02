@@ -2,6 +2,7 @@
 // `execute`, so validation and what a response may contain are decided here once.
 import type { Call, Core, Row } from './core.js';
 import { fitOps, nativeFit } from './fit.js';
+import { setupOps } from './setup.js';
 import { categories, createItem, getItem, searchItems, updateItem } from './items.js';
 import { check, flag, object, optional, type Schema, ServiceError, text, whole } from './schema.js';
 import { checkWatch, createWatch, getAlert, getWatch, healths, limits, listAlerts, listWatches, updateWatch } from './watches.js';
@@ -77,7 +78,7 @@ export const operations: readonly Operation[] = [
     input: object({}), returns: ['version', 'instance_id', 'features', 'operations', 'limits', 'guidance'],
     run: (core) => ({
       version: API_VERSION, instance_id: core.meta<{ id: string }>('instance')!.id,
-      features: { list: true, watches: true, percentage_drops: true, webhooks: true, fit: nativeFit(core), setup: false, photo_fitting: false },
+      features: { list: true, watches: true, percentage_drops: true, webhooks: true, fit: nativeFit(core), setup: nativeFit(core), photo_fitting: false },
       operations: available(core).map((op) => op.name),
       limits: {
         page_size: paging.limit.maximum,
@@ -166,17 +167,19 @@ export const operations: readonly Operation[] = [
     run: (core, _call, args) => getAlert(core, args.id as string),
   },
   ...fitOps,
+  ...setupOps,
 ];
 
 /** Commands for a part the owner has not switched to are neither listed nor run. */
-export const available = (core: Core): readonly Operation[] => (nativeFit(core) ? operations : operations.filter((op) => !fitOps.includes(op)));
+export const available = (core: Core): readonly Operation[] => (nativeFit(core) ? operations : operations.filter((op) => !needsSizing(op)));
+const needsSizing = (op: Operation): boolean => fitOps.includes(op) || setupOps.includes(op);
 
 /** Validate, run and project one command. */
 export function execute(core: Core, name: string, call: Call, raw: unknown): Row {
   const op = operations.find((o) => o.name === name);
   if (!op) throw new ServiceError(404, 'unknown_operation', 'No such operation');
   if (!core.ready) throw new ServiceError(409, 'not_started', 'The shared list has not been started');
-  if (fitOps.includes(op) && !nativeFit(core)) throw new ServiceError(409, 'review_required', 'The owner has not moved sizing into the studio yet. See docs/agents.md.');
+  if (needsSizing(op) && !nativeFit(core)) throw new ServiceError(409, 'review_required', 'The owner has not moved sizing into the studio yet. See docs/agents.md.');
   const result = op.run(core, call, check(raw ?? {}, op.input) as Row);
   return Object.fromEntries(op.returns.filter((k) => result[k] !== undefined).map((k) => [k, result[k]]));
 }

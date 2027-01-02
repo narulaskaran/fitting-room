@@ -15,7 +15,10 @@ export const nativeFit = (core: Core): boolean => core.ready && core.meta<boolea
 
 export const records = <T = unknown>(core: Core, collection: string): Array<{ id: string; data: T; updated: number }> =>
   core.all('SELECT id,data,updated FROM records WHERE collection=? ORDER BY rowid', collection).map((r) => ({ id: r.id as string, data: JSON.parse(r.data as string) as T, updated: r.updated as number }));
-const refsOf = (core: Core): StoredRefs => (records<StoredRefs>(core, 'settings').find((r) => r.id === 'measurements')?.data ?? {});
+/** One of the studio's own settings, such as measurements or the body shape. */
+export const setting = <T>(core: Core, id: string): T | undefined => records<T>(core, 'settings').find((r) => r.id === id)?.data;
+const refsOf = (core: Core): StoredRefs => setting<StoredRefs>(core, 'measurements') ?? {};
+export const saveSetting = (core: Core, id: string, data: unknown): void => saveRecord(core, 'settings', id, data);
 function saveRecord(core: Core, collection: string, id: string, data: unknown): void {
   core.run(
     'INSERT INTO records VALUES (?,?,?,?) ON CONFLICT(collection,id) DO UPDATE SET data=excluded.data,updated=max(records.updated+1,excluded.updated)',

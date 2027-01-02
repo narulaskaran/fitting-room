@@ -1266,3 +1266,66 @@ dialog fieldset {
 .option textarea {
   margin: 4px 0;
 }
+
+/* Setup review sits beside the model so it can still be turned. */
+#setup {
+  position: fixed;
+  z-index: 5;
+  top: 76px;
+  right: 12px;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 92px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 16px 18px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 8px 30px #0002;
+}
+#setup h2 {
+  margin: 0;
+  font-size: 18px;
+}
+#setup h3 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+}
+#setup ul {
+  margin: 0;
+  padding-left: 18px;
+}
+#setup .muted {
+  color: var(--muted);
+}
+#setup .segments,
+#setup .actions {
+  margin-top: 12px;
+}
+#setup .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#setup .actions button:not(.primary) {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 14px;
+}
+#setup > .link,
+#setup p {
+  margin: 12px 0 0;
+}
+#setupcode {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  #setup {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 46dvh;
+    border-radius: 14px 14px 0 0;
+  }
+}

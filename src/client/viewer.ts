@@ -530,8 +530,10 @@ renderer.setAnimationLoop((time) => {
 });
 
 const loader = new GLTFLoader();
+// A setup draft that switches to the mannequin can be looked at on it before anything changes.
+const figureName = new URLSearchParams(location.search).get('preview') === 'mannequin' ? 'mannequin' : 'portrait';
 export const ready = Promise.all(
-  ['portrait', 'variants'].map((name) => loader.loadAsync('/' + name + '.glb')),
+  [figureName, 'variants'].map((name) => loader.loadAsync('/' + name + '.glb')),
 )
   .then((models) => {
     const demo = Boolean(models[0].scene.getObjectByName('Mannequin'));
@@ -546,3 +548,16 @@ export const ready = Promise.all(
     byId('loading').textContent = 'Cannot load model. Reload to retry.';
     console.error(e);
   });
+
+/** One fixed pose, outfit, camera and scale, so revisions can be compared. Used by the preview renderer. */
+export async function previewPng(next: BodyShape, angle: number): Promise<string> {
+  await ready;
+  if (!figure?.demo) throw new Error('The generic mannequin is missing');
+  reshape(next);
+  show([0, 5, 8].map((id, i) => ({ id, color: ['#78889c', '#424b58', '#cccac3'][i], pattern: 'Solid', cut: 1, length: 0, size: ['M', '32×32', '10'][i] })));
+  frame();
+  orbit.target.set(0, 0.96, 0);
+  camera.position.set(5.1 * Math.sin(angle), 0.96, 5.1 * Math.cos(angle));
+  orbit.update();
+  return capture().toDataURL().split(',')[1];
+}

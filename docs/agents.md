@@ -106,6 +106,40 @@ After the move:
 
 These operations are not offered until the move, and `GET /capabilities` shows `features.fit` once they are.
 
+## Guided setup
+
+Once [sizing has moved](#move-sizing-into-the-studio), an agent can walk you through measurements and the shape of the model. It works on a draft. Nothing reaches your profile or avatar until you approve it in the studio.
+
+1. The agent records what you tell it, with units and whether each number was measured, reported or estimated.
+2. It builds a preview. Open the `review_url` it gives you (`/#setup`). The panel lists what you told it, the estimates and the visual adjustments separately. Turn the model and switch between **Current** and **Proposed**.
+3. Save sizing, the avatar or both, or discard the draft. **Switch back to the previous avatar** undoes an avatar change and keeps your measurements.
+
+Estimates and visual adjustments change only the preview and the avatar, never your measurements. If your sizing or avatar changes while a draft is open, the draft goes stale and has to be started again.
+
+The avatar in use stays unless the draft chooses `template: mannequin`. Your own `portrait.glb` is never changed or deleted, and the review says so plainly before replacing it in the studio.
+
+### Let the agent see previews
+
+By default the agent cannot see anything. To let it compare rendered views, add Chromium to the studio:
+
+```sh
+docker compose -f compose.yaml -f compose.preview.yaml up -d --build
+```
+
+Pass both files on later `up` commands too, or put `COMPOSE_FILE=compose.yaml:compose.preview.yaml` in `.env`. Without Docker, set `FITTING_ROOM_CHROMIUM` to a Chromium binary.
+
+Then press **Let my agent see this preview** and give it the code. The code lasts ten minutes and only for that revision. The views are always the generic mannequin in your proposed shape, never your own avatar or photos. Your agent's model provider may receive them.
+
+| HTTP | MCP tool | What it does |
+| --- | --- | --- |
+| `GET /setup` | `get_setup_status` | The open draft and what is still missing |
+| `POST /setup/drafts`, `PATCH /setup/drafts/{id}` | `start_setup`, `update_setup` | Draft measurements, weight, preference, adjustments and template |
+| `POST /setup/drafts/{id}/previews` | `build_avatar_preview` | Work out the shape |
+| `GET /setup/drafts/{id}` | `get_setup_progress` | Build status and the review link. No entered values |
+| `POST /setup/drafts/{id}/renders` | `render_avatar` | One view as a PNG, with the owner's code |
+| `POST /setup/drafts/{id}/discard` | `discard_setup` | Forget the draft |
+| `POST /setup/drafts/{id}/apply` | `apply_setup` | Refused for agents. Only the studio saves |
+
 ## Connect
 
 Use the address you open the studio at, such as `http://localhost:8764`.

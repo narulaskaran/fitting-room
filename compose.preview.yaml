@@ -1,0 +1,10 @@
+# Optional: lets a setup agent see rendered views of a draft. See docs/agents.md.
+#   docker compose -f compose.yaml -f compose.preview.yaml up -d --build
+services:
+  fitting-room:
+    build:
+      context: .
+      args:
+        PREVIEW_BROWSER: '1'
+    environment:
+      FITTING_ROOM_CHROMIUM: /usr/bin/chromium
