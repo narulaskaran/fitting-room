@@ -25,7 +25,7 @@ function lab(t: TestContext) {
   const source = async (target: Target) => {
     store.requests++;
     if (store.fail) throw new UnknownOffer(store.fail as 'blocked');
-    return findOffer(page(group([variant('11', 'Black', 'M', store.price, store.stock), variant('13', 'White', 'M', '1.00')])), URL_, target);
+    return findOffer(page(group([variant('11', 'Black', 'M', store.price, store.stock, store.price ? {} : { price: null }), variant('13', 'White', 'M', '1.00')])), URL_, target);
   };
   let checker = new Checker(core, source);
   const call = (extra: Partial<Call> = {}): Call => ({ client: 'agent-a', source: 'http', requestId: 'k' + ++keys, ...extra });
@@ -279,6 +279,26 @@ test('a watch nobody checked is reported, and readiness never vouches for a stop
   assert.deepEqual(incidents().map((a) => [a.data.reason, a.ended_reason]), [['overdue', 'recovered']]);
   assert.deepEqual([readiness(quiet, true).status, readiness(quiet, true).needs_attention], ['ok', 0]);
   await advance(0);
+});
+
+test('an incident dates the last verification, not the last price', async (t) => {
+  const { store, advance, active, watch, incidents } = lab(t);
+  const id = await active();
+  const priced = watch(id).last_verified.at;
+  Object.assign(store, { price: '', stock: 'SoldOut' });
+  await advance(400);
+  const soldOut = watch(id).last_verified.stock_at;
+  assert.notEqual(soldOut, priced);
+  store.fail = 'blocked';
+  for (let i = 0; i < 3; i++) await advance(1500);
+  assert.equal(incidents()[0].data.last_verified_at, soldOut);
+});
+
+test('a first watch is not called stale before the checker has had its turn', (t) => {
+  const { core, create } = lab(t);
+  create();
+  const at = (minutes: number) => readiness(new Core(core.db, () => core.now() + minutes * MINUTE), true);
+  assert.deepEqual([readiness(core, true).status, readiness(core, true).heartbeat_at, at(5).status, at(6).status], ['ok', null, 'ok', 'stale']);
 });
 
 test('the health probe answers with agent access off and is absent from the demo', async (t) => {

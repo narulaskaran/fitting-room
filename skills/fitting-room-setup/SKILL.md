@@ -97,4 +97,4 @@ The studio's **Fit check** already reads photos of them wearing a garment to jud
 
 ## Finish
 
-Say what is saved, where, and whether access is on. To turn it off, run `agent-access.js off`. That closes only `/mcp` and `/api/v1` and keeps the list. Price watches keep checking; retire them first to stop them. Every route the studio itself uses stays open, without a password, to anyone who can reach it. [Networking](../../docs/deployment.md#networking) explains how to limit who that is.
+Say what is saved, where, and whether access is on. To turn it off, run `agent-access.js off`. That closes only `/mcp` and `/api/v1` and keeps the list. The exception is `/api/v1/health`, which still reports the checker's status, last activity and watch counts, never a record. Price watches keep checking; retire them first to stop them. Every route the studio itself uses stays open, without a password, to anyone who can reach it. [Networking](../../docs/deployment.md#networking) explains how to limit who that is.

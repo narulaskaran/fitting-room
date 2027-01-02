@@ -77,7 +77,7 @@ function degrade(core: Core, doc: Doc<Watch>): boolean {
   w.incident = newId('inc');
   emit(core, 'watch.degraded', doc.id, {
     watch_id: doc.id, item_id: w.item_id, incident_id: w.incident, reason: w.last_reason ?? 'overdue',
-    consecutive_failures: w.failures, last_verified_at: w.verified ? core.iso(w.verified.at) : null,
+    consecutive_failures: w.failures, last_verified_at: w.stock_at ? core.iso(w.stock_at) : null,
   }, ['incident', w.incident]);
   return true;
 }
@@ -466,9 +466,11 @@ export function beat(core: Core): void {
 export function readiness(core: Core, enabled: boolean): Row {
   const live = core.ready ? watches(core).filter((w) => isLive(w.data)) : [];
   const beaten = core.meta<number>('heartbeat') ?? null;
+  // Before the first beat, the checker has as long as usual, counted from the first watch that needs it.
+  const heard = beaten ?? Math.min(...live.map((w) => Date.parse(w.created_at)));
   const status = !live.length ? 'idle'
     : !enabled ? 'off'
-    : beaten === null || core.now() - beaten > STALE || live.some((w) => isOverdue(core, w.data)) ? 'stale'
+    : core.now() - heard > STALE || (beaten !== null && live.some((w) => isOverdue(core, w.data))) ? 'stale'
     : 'ok';
   return {
     status, heartbeat_at: beaten === null ? null : core.iso(beaten), watches: live.length,

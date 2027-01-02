@@ -18,7 +18,7 @@ Without Docker, run the same `node` command from the checkout with `FITTING_ROOM
 
 If your studio already has a `fit.json`, clothing notes, saved try-ons or saved fit checks, the command stops and changes nothing. [Review those records](#bring-in-older-records) first.
 
-Turning access off closes `/api/v1` and `/mcp`. It does not lock the list: the studio's own pages keep working, and any program on a trusted computer that can reach the studio could send what those pages send. The `X-Studio` header they use stops other websites. It is not a password.
+Turning access off closes `/mcp` and `/api/v1`, except the [health check](#watch-a-price). It does not lock the list: the studio's own pages keep working, and any program on a trusted computer that can reach the studio could send what those pages send. The `X-Studio` header they use stops other websites. It is not a password.
 
 **There is no password.** Once access is on, any program that can reach the studio can read and change the whole list. Docker publishes the studio only to your own computer by default. Keep access off if you have [opened it to a network](deployment.md#networking) with people or devices you don't trust.
 
@@ -101,7 +101,7 @@ Archiving an item, or changing its link or options, pauses its watches. Send `wa
 
 A watch **needs attention** after three failures in a row, or two intervals without a verified check. That creates one `watch.degraded` alert, which ends at the next verified check. Paused time doesn't count.
 
-`GET /api/v1/health` tells whether checks are happening. It answers even with agent access off and holds counts only. `status` is `ok`, `idle` (no running watches), `stale` (the checker is silent or behind) or `off` (`FITTING_ROOM_WATCHES=0`), and the last two return HTTP 503. `ok` means checks run, not that they succeed: see `needs_attention`.
+`GET /api/v1/health` tells whether checks are happening. It answers even with agent access off and holds no records: `status`, `heartbeat_at` (when the checker was last active), and the counts `watches` and `needs_attention`. `status` is `ok`, `idle` (no running watches), `stale` (the checker is silent or behind) or `off` (`FITTING_ROOM_WATCHES=0`), and the last two return HTTP 503. `ok` means checks run, not that they succeed: see `needs_attention`.
 
 A check requests the listing and the store's `robots.txt` from the studio's address. Turning agent access off does **not** stop checks. To stop them all, set `FITTING_ROOM_WATCHES=0` in `.env` and restart.
 
