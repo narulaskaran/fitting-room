@@ -20,6 +20,10 @@ Open http://localhost:8764 and paste a product link into **Thinking of buying so
 
 If a store blocks the reader, use a screenshot instead. The [studio guide](docs/workflow.md) covers that, comparing outfits and more.
 
+## Set it up with a coding agent
+
+Give your coding agent the [Fitting Room setup skill](skills/fitting-room-setup/SKILL.md). It starts the studio, asks before turning anything on and helps you record what you want, own and like. The [setup guide](docs/setup.md) explains what to expect.
+
 ## Add AI (optional)
 
 AI reads harder size charts and turns on **Fit check**, which uses photos of you wearing something to improve later suggestions.

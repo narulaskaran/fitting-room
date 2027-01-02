@@ -4,7 +4,7 @@ Agents can keep a shared clothing list in your studio: what you want, own and li
 
 ## Turn it on
 
-Agent access is off until you run a command on the computer that runs the studio. No web page or agent can turn it on.
+Agent access is off until you run a command on the computer that runs the studio. No web page or API call can turn it on. A coding agent with a terminal on that computer could run the command, so have it ask you first. The [setup skill](../skills/fitting-room-setup/SKILL.md) tells it to.
 
 ```sh
 docker compose exec fitting-room node dist/server/agent-access.js on
