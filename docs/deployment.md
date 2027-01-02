@@ -22,7 +22,7 @@ docker compose cp ../portrait.glb fitting-room:/data/portrait.glb
 docker compose restart fitting-room
 ```
 
-The server fetches only public internet addresses on standard ports, so pasted links cannot reach this machine or local network. `/api/image` proxies listing photos under the same rule. The server sends full fit-check photos to the model provider for analysis and retains only thumbnails when saving a check.
+The server fetches only public internet addresses on standard ports, so pasted links cannot reach this machine or local network. `/api/image` proxies listing photos under the same rule. [Price watches](agents.md#watch-a-price) fetch their listings on a schedule under it too; `FITTING_ROOM_WATCHES=0` stops them. With no watches there are no scheduled requests to stores. The server sends full fit-check photos to the model provider for analysis and retains only thumbnails when saving a check.
 
 ## Networking
 

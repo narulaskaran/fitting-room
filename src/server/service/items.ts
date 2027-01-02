@@ -2,6 +2,7 @@
 import type { WishlistItem } from '../../shared/types.js';
 import { type Call, changes, type Core, type Doc, newId, type Receipt, type Row } from './core.js';
 import { fold, ServiceError } from './schema.js';
+import { liveWatches, stopWatches } from './watches.js';
 
 export const categories = ['tops', 'pants', 'shorts', 'shoes', 'other'] as const;
 
@@ -122,13 +123,32 @@ export function createItem(core: Core, call: Call, args: Row): Receipt {
   });
 }
 
+/**
+ * An agent must have read every watch its change would pause. The studio's own
+ * pages act for the person, who has no watch controls there yet.
+ */
+function requireWatches(core: Core, call: Call, item: string, read: Record<string, number> = {}): void {
+  if (call.source === 'studio') return;
+  const live = Object.fromEntries(liveWatches(core, item).map((w) => [w.id, w.revision]));
+  const ids = Object.keys(live);
+  if (ids.length === Object.keys(read).length && ids.every((w) => read[w] === live[w])) return;
+  const missing = !Object.keys(read).length;
+  throw new ServiceError(
+    missing ? 428 : 412, missing ? 'watch_revisions_required' : 'revision_conflict',
+    'This change pauses price watches. Read them and send their current revisions in watch_revisions.', { watches: live },
+  );
+}
+
 export function updateItem(core: Core, call: Call, args: Row): Receipt {
   return core.mutate('update_item', call, args, () => {
-    const { id, ...fields } = args as { id: string } & Row;
+    const { id, pause_watches, watch_revisions, ...fields } = args as { id: string; pause_watches?: boolean; watch_revisions?: Record<string, number> } & Row;
     const doc = core.require<Item>('item', id);
     core.expect(call, doc);
     const after = { ...doc.data, ...clean(fields) } as Item;
     const diff = changes(doc.data as unknown as Row, after as unknown as Row);
+    const reason = diff.url || diff.options ? 'item_changed' : diff.archived && after.archived ? 'item_archived' : pause_watches ? 'requested' : null;
+    if (reason) requireWatches(core, call, id, watch_revisions);
+    if (reason) stopWatches(core, call, id, reason);
     // Setting what is already set is not a change, so nobody else's edit turns stale.
     if (!Object.keys(diff).length) return { id, revision: doc.revision };
     const next = core.save('item', { ...doc, data: after });

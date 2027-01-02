@@ -45,6 +45,14 @@ CREATE TABLE IF NOT EXISTS svc_activity (
   client TEXT NOT NULL, source TEXT NOT NULL, fields TEXT NOT NULL, from_revision INTEGER, to_revision INTEGER NOT NULL,
   at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS svc_activity_id ON svc_activity(kind, id);
+CREATE TABLE IF NOT EXISTS svc_attempts (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, watch_id TEXT NOT NULL, config INTEGER NOT NULL,
+  lease INTEGER, queued_at INTEGER NOT NULL, started_at INTEGER, deadline INTEGER, finished_at INTEGER,
+  outcome TEXT NOT NULL, reason TEXT, evidence TEXT);
+CREATE INDEX IF NOT EXISTS svc_attempts_watch ON svc_attempts(watch_id, seq);
+CREATE TABLE IF NOT EXISTS svc_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, watch_id TEXT NOT NULL,
+  at INTEGER NOT NULL, data TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, ended_at INTEGER, ended_reason TEXT);
 `;
 
 export class Core {
@@ -58,7 +66,8 @@ export class Core {
     this.now = now;
     // Another connection may be in the middle of a write.
     db.exec('PRAGMA busy_timeout=5000');
-    this.installed = this.ready;
+    // A list started by an earlier version gains the tables added since.
+    if (this.ready) db.exec(SCHEMA);
   }
 
   /** Tables appear only once the person starts a shared list, so an untouched studio stays untouched. */
@@ -158,6 +167,11 @@ export class Core {
     );
     if (!changed) throw this.conflict(this.require(kind, doc.id).revision);
     return next;
+  }
+
+  /** Record progress on a document without a new revision, so nobody's pending edit turns stale. */
+  touch<T>(kind: string, doc: Doc<T>): void {
+    this.run('UPDATE svc_docs SET data=? WHERE kind=? AND id=?', JSON.stringify(doc.data), kind, doc.id);
   }
 
   // ---------- Commands ----------

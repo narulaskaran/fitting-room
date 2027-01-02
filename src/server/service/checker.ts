@@ -1,0 +1,142 @@
+// The due-work loop. It runs in the server with no browser, agent or receiver
+// involved and never asks a model anything. With no watches it sends nothing.
+import { FetchError, safeGet, type SafeGetResponse } from '../product.js';
+import { listStarted } from './access.js';
+import type { Core } from './core.js';
+import { findOffer, type Offer, type Target, type Unknown, UnknownOffer } from './offers.js';
+import { type Claim, claimDue, type Result, settle, storeOf } from './watches.js';
+
+const AGENT = 'Mozilla/5.0 (compatible; FittingRoom/1.0; personal price check)';
+const CONCURRENCY = 3;
+const DEADLINE = 75_000;
+
+export type Get = (url: string) => Promise<SafeGetResponse>;
+const publicGet: Get = (url) => safeGet(url, { userAgent: AGENT, timeout: 20_000, maxBytes: 8e6 });
+
+/** True when the store's robots.txt asks every reader, or this one, to stay away from the page. */
+export function robotsDisallow(robots: string, path: string): boolean {
+  let applies = false;
+  let reading = false;
+  let best = { length: -1, allow: true };
+  let own = false;
+  for (const raw of robots.split(/\r?\n/)) {
+    const m = raw.replace(/#.*/, '').trim().match(/^([a-z-]+)\s*:\s*(.*)$/i);
+    if (!m) continue;
+    const key = m[1].toLowerCase();
+    if (key === 'user-agent') {
+      if (reading) applies = false;
+      reading = false;
+      const name = m[2].toLowerCase();
+      if (name === 'fittingroom') {
+        // Rules that name this reader replace the general ones.
+        if (!own) best = { length: -1, allow: true };
+        own = applies = true;
+      } else if (name === '*' && !own) applies = true;
+      continue;
+    }
+    reading = true;
+    if (!applies || (key !== 'allow' && key !== 'disallow') || !m[2]) continue;
+    const pattern = '^' + m[2].split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*').replace(/\\\$$/, '$');
+    if (m[2].length > best.length && new RegExp(pattern).test(path)) best = { length: m[2].length, allow: key === 'allow' };
+  }
+  return !best.allow;
+}
+
+const waitOf = (r: SafeGetResponse, now: number): number => {
+  const value = r.retryAfter || '';
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
+  return Number.isFinite(ms) ? Math.max(0, Math.min(ms, 7 * 86_400_000)) : 0;
+};
+
+/** The one supported source: offers published as structured data on the listing. */
+export function structuredSource(get: Get = publicGet, now: () => number = Date.now) {
+  const robots = new Map<string, { text: string; at: number }>();
+  return async (target: Target): Promise<Offer> => {
+    const url = new URL(target.url);
+    let known = robots.get(url.origin);
+    if (!known || now() - known.at > 86_400_000) {
+      const text = await get(url.origin + '/robots.txt').then((r) => (r.status === 200 && !/html/.test(r.type) ? r.body.toString('utf8').slice(0, 500_000) : ''), () => '');
+      robots.set(url.origin, (known = { text, at: now() }));
+    }
+    if (robotsDisallow(known.text, url.pathname + url.search)) throw new UnknownOffer('disallowed');
+    const r = await get(target.url);
+    if (r.status !== 200) {
+      const reason: Unknown =
+        r.status === 429 ? 'rate_limited' : r.status === 401 || r.status === 403 ? 'blocked' : r.status === 404 || r.status === 410 ? 'not_found' : 'store_error';
+      throw new UnknownOffer(reason, { retryAfter: waitOf(r, now()) });
+    }
+    if (!/html|xml/.test(r.type)) throw new UnknownOffer('unsupported');
+    return findOffer(r.body.toString('utf8'), r.url, target);
+  };
+}
+
+export class Checker {
+  private running = new Set<Promise<void>>();
+  private stores = new Set<string>();
+  private timer: NodeJS.Timeout | undefined;
+  private readonly core: Core;
+  private readonly check: (target: Target) => Promise<Offer>;
+
+  constructor(core: Core, check: (target: Target) => Promise<Offer> = structuredSource()) {
+    this.core = core;
+    this.check = check;
+  }
+
+  start(every = 5000): void {
+    const loop = () => {
+      try {
+        this.tick();
+      } catch (error) {
+        console.error('Price checks paused:', (error as Error).name);
+      }
+      this.timer = setTimeout(loop, every);
+    };
+    loop();
+  }
+
+  async stop(): Promise<void> {
+    clearTimeout(this.timer);
+    await this.idle();
+  }
+
+  /** Claim and start due checks. Returns how many were started. */
+  tick(): number {
+    if (!listStarted(this.core)) return 0;
+    const claims = claimDue(this.core, this.stores, CONCURRENCY - this.running.size);
+    for (const claim of claims) {
+      // A result that cannot be saved must not stop the server. The lease lapses and the check runs again.
+      const unsaved = (error: Error) => console.error('Price check not recorded:', error.name);
+      const work: Promise<void> = this.perform(claim).catch(unsaved).finally(() => {
+        this.running.delete(work);
+        this.stores.delete(storeOf(claim.watch.data.target.url));
+      });
+      this.running.add(work);
+    }
+    return claims.length;
+  }
+
+  async idle(): Promise<void> {
+    await Promise.allSettled(this.running);
+  }
+
+  private async perform(claim: Claim): Promise<void> {
+    settle(this.core, claim, await this.observe(claim.watch.data.target));
+  }
+
+  private async observe(target: Target): Promise<Result> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new UnknownOffer('timeout')), DEADLINE);
+      });
+      return { offer: await Promise.race([this.check(target), timeout]) };
+    } catch (error) {
+      if (error instanceof UnknownOffer) return { reason: error.reason, choices: error.choices, retryAfter: error.retryAfter };
+      if (error instanceof FetchError) return { reason: /too long/.test(error.message) ? 'timeout' : 'unreachable' };
+      console.error('Price check failed:', (error as Error).name);
+      return { reason: 'unsupported' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
