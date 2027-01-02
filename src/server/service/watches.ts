@@ -1,7 +1,7 @@
 // Price watches: pinned targets, exact decisions and durable attempts. Network
 // work happens in checker.ts. Everything here runs inside SQLite transactions.
 import { type Call, changes, type Core, type Doc, newId, type Receipt, type Row } from './core.js';
-import { cancelDeliveries, DAY, deliveryOf, enqueue, releaseDeliveries, restoreDeliveries } from './deliveries.js';
+import { cancelDeliveries, DAY, deliveryHealth, deliveryOf, enqueue, releaseDeliveries, restoreDeliveries } from './deliveries.js';
 import type { Item } from './items.js';
 import { type Offer, reasons, type Target, type Unknown, variantParams } from './offers.js';
 import { fold, ServiceError } from './schema.js';
@@ -490,6 +490,8 @@ export function readiness(core: Core, enabled: boolean): Row {
   return {
     status, heartbeat_at: beaten === null ? null : core.iso(beaten), watches: live.length,
     needs_attention: live.filter((w) => healthOf(core, w.data) === 'needs_attention').length,
+    // Apart from the checks: they can run well while nothing reaches the receiver.
+    delivery: deliveryHealth(core),
   };
 }
 

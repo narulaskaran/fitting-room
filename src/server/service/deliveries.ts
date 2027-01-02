@@ -49,6 +49,17 @@ export function restoreDeliveries(core: Core, watch: string): void {
   );
 }
 
+/** Whether the destination is getting what it was owed lately. Says nothing about what was in it. */
+export function deliveryHealth(core: Core): 'off' | 'ok' | 'failing' {
+  const hook = core.meta<{ generation: number }>('webhook');
+  if (!hook) return 'off';
+  const undelivered = core.get(
+    "SELECT 1 FROM svc_deliveries WHERE generation=? AND state IN ('pending','exhausted','expired') AND last_error IS NOT NULL AND updated_at>? LIMIT 1",
+    hook.generation, core.now() - 7 * DAY,
+  );
+  return undelivered ? 'failing' : 'ok';
+}
+
 export function deliveryOf(core: Core, event: string): Row {
   const d = core.get('SELECT * FROM svc_deliveries WHERE event_id=?', event);
   if (!d) return { state: 'none' };

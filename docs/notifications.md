@@ -8,7 +8,25 @@ docker compose exec fitting-room node dist/server/webhook.js test
 docker compose exec fitting-room node dist/server/webhook.js status
 ```
 
-`set` prints a signing secret once. Give it to your receiver and keep it private. Run `set` again to change the address or replace the secret; anything still queued for the old one is dropped. `off` stops sending. Alerts are recorded either way. Only events that happen after `set` are sent.
+`set` prints a signing secret once. Give it to your receiver and keep it private. Run `set` again to change the address; anything still queued for the old one is dropped. `off` stops sending. Alerts are recorded either way. Only events that happen after `set` are sent.
+
+## Change the secret
+
+```sh
+docker compose exec fitting-room node dist/server/webhook.js rotate
+```
+
+The new secret is printed once, and the queue is kept. For 24 hours every message carries a signature from both the old and the new secret, so update your receiver within that day, then run `test`. Rotating again ends the oldest one at once. If a secret has leaked, run `set` instead, which drops the old one immediately.
+
+## A receiver to start from
+
+[`examples/receiver.mjs`](../examples/receiver.mjs) needs only Node 24. It verifies each message, refuses old or altered ones, stores each ID once in a small database and prints a fixed line. Add your own delivery where it says `announce`.
+
+```sh
+WEBHOOK_SECRET=whsec_... node examples/receiver.mjs
+```
+
+It listens on `127.0.0.1:8787`, which a studio in Docker cannot reach. Set `HOST` to an address of the machine that the container can reach, put `http://that-address:8787/` in `FITTING_ROOM_WEBHOOK_PRIVATE_URL` and `set` it as below. Across an untrusted network, put it behind `https`.
 
 ## What is sent
 
@@ -49,6 +67,12 @@ signature  v1,4pcbFOIzTElD4UJquYvG0oCgJlFBGSdfmo2b7tf34Ss=
 ## Delivery
 
 Anything but a 2xx is retried after about 1, 5 and 30 minutes, 2 hours, then every 6 hours, for up to a day. A message can arrive more than once, and a long outage can outlast the retries. `status` and each alert's `delivery` show what happened. A 2xx means your receiver took it, not that anyone saw it.
+
+After the retries run out, `status` shows the delivery as `exhausted` or `expired`. For seven days you can send it again under the same ID, as long as what it says is still true:
+
+```sh
+docker compose exec fitting-room node dist/server/webhook.js retry evt_...
+```
 
 - A price message is dropped when the price goes above the limit, sells out or is beaten by a lower one, when a new limit no longer covers it, or when the watch is paused or retired. Changing how often it is checked, or a limit the price still meets, keeps it queued.
 - A price message waits while a check is failing or overdue. It also waits if the price rises but still meets the limit: the lower price is sent only if it returns within the day, and expires otherwise.
