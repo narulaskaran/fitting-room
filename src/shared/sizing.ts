@@ -18,6 +18,8 @@ import {
   type FitCheckArea,
   type FitCheckEstimate,
   type FitHistoryRow,
+  type StoredRefs,
+  type ProfileData,
   type FitPreference,
   type GarmentCategory,
   type ItemChart,
@@ -894,4 +896,54 @@ export function cleanShape(s: Partial<BodyShape> = {}): BodyShape {
     waist: clampShape(s.waist),
     hip: clampShape(s.hip),
   };
+}
+
+// ---------- The studio's own recommendation ----------
+
+/** Measurements a person typed in, by engine key. */
+export function enteredBody(refs: StoredRefs): BodyMeasurements {
+  const out: BodyMeasurements = {};
+  for (const [key, label] of Object.entries(bodyFields) as Array<[ColumnKey, string]>) {
+    const value = refs.body?.[label];
+    if (value != null && value > 0) out[key] = value;
+  }
+  return out;
+}
+
+/** The favorite garment for a shape, as body circumferences. */
+export function favoriteGarment(refs: StoredRefs, id: number): BodyMeasurements | null {
+  const favorite = refs[`favorite${id}`];
+  if (!favorite) return null;
+  const map: Record<string, [string, number]> =
+    groupOf(id) === 0
+      ? { chest: ['Chest width', 2], shoulders: ['Shoulders', 1], length: ['Length', 1] }
+      : { waist: ['Waist width', 2], inseam: ['Inseam', 1], thigh: ['Thigh width', 2] };
+  const out: BodyMeasurements = {};
+  for (const [key, [label, multiple]] of Object.entries(map)) {
+    const value = favorite[label];
+    if (value != null && value > 0) out[key as ColumnKey] = value * multiple;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** One place decides what evidence goes into a suggestion, for the page and for the server. */
+export function suggestFor(
+  product: RecommendInput['product'],
+  id: number,
+  profile: Pick<ProfileData, 'items' | 'baseline' | 'sizes' | 'brand_rules'>,
+  refs: StoredRefs,
+  checks: FitCheckInput[],
+): Recommendation {
+  const body = bodyModel(enteredBody(refs), checks).values;
+  return recommend({
+    product,
+    id,
+    body,
+    pref: refs.pref || 'regular',
+    favorite: favoriteGarment(refs, id),
+    history: profile.items,
+    brandRules: profile.brand_rules,
+    baseline: { tops: profile.baseline?.[0], pants: profile.baseline?.[1], shorts: profile.sizes?.shorts, shoes: profile.baseline?.[2] },
+    learned: learnedEase(checks, body),
+  });
 }

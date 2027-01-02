@@ -49,6 +49,9 @@ function valid(value: unknown, schema: JsonSchemaNode): boolean {
   return typeof value === 'string' && (!schema.enum || schema.enum.includes(value));
 }
 
+/** Whether the studio would show this cached reading of the notes. */
+export const usableProfile = (value: unknown): boolean => valid(value, notesSchema);
+
 export type NotesSyncStatus = 'updated' | 'unchanged' | 'cached' | 'unavailable';
 
 export interface NotesManager {

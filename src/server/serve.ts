@@ -15,6 +15,7 @@ import { Core } from './service/core.js';
 import { apiRoute, healthRoute, mcpRoute, studioStart, watchingRoute } from './service/http.js';
 import { Checker } from './service/checker.js';
 import { deploymentKey, Sender } from './service/webhooks.js';
+import { contextOf, linkTryon, nativeFit, projectFit } from './service/fit.js';
 import { wishes } from './service/items.js';
 import { InvalidRecord, openStore } from './store.js';
 
@@ -39,7 +40,9 @@ const avatar = portrait && existsSync(portrait) ? portrait : 'public/mannequin.g
 const profilePath = personal ? resolve(personal, 'fit.json') : '';
 if (!existsSync(avatar)) throw new Error('Missing avatar: ' + avatar);
 
-const notes = await createNotes(personal);
+/** True once the owner has moved sizing into the database. The move can happen while this runs. */
+const native = (): boolean => Boolean(list && nativeFit(list));
+const notes = native() ? null : await createNotes(personal);
 
 const CLIENT_MODULES = [
   'app.js',
@@ -229,7 +232,13 @@ async function storeRoute(req: IncomingMessage, res: ServerResponse, path: strin
   res.setHeader('Content-Type', 'application/json');
   try {
     if (path === '/api/store/import' && req.method === 'POST') {
-      store.importMany(JSON.parse(await readBody(req, 20 * 1024 * 1024)));
+      const batch = JSON.parse(await readBody(req, 20 * 1024 * 1024)) as Record<string, unknown>;
+      // A browser's older sizing records would overwrite reviewed ones, so they stay in that browser.
+      if (native() && ['settings', 'tryons', 'fitchecks'].some((name) => (batch?.[name] as unknown[] | undefined)?.length)) {
+        res.writeHead(409).end();
+        return;
+      }
+      store.importMany(batch);
       res.writeHead(204).end();
       return;
     }
@@ -245,11 +254,10 @@ async function storeRoute(req: IncomingMessage, res: ServerResponse, path: strin
     if (key !== undefined) {
       const id = decodeURIComponent(key);
       if (req.method === 'PUT') {
-        const row = JSON.parse(await readBody(req, 4 * 1024 * 1024)) as {
-          data?: unknown;
-          updated?: unknown;
-        };
-        res.end(JSON.stringify(store.put(collection, id, row?.data, row?.updated)));
+        const row = JSON.parse(await readBody(req, 4 * 1024 * 1024)) as StorePut;
+        const saved = putRecord(collection, id, row);
+        if (saved === 'stale') res.writeHead(409).end();
+        else res.end(JSON.stringify(saved));
         return;
       }
       if (req.method === 'DELETE') {
@@ -266,9 +274,63 @@ async function storeRoute(req: IncomingMessage, res: ServerResponse, path: strin
   }
 }
 
+interface StorePut {
+  data?: unknown;
+  updated?: unknown;
+  /** The version the page last saw, which decides once sizing has moved. */
+  expected?: unknown;
+  /** The try-on that belongs to a fit check, saved with it. */
+  tryon?: { id?: unknown; data?: unknown; updated?: unknown };
+}
+
+const fitCollections = ['settings', 'tryons', 'fitchecks'];
+
+/** Saves one record, and with a fit check its try-on, or neither. */
+function putRecord(collection: string, id: string, row: StorePut): unknown {
+  const save = () => {
+    const saved = store!.put(collection, id, row?.data, row?.updated);
+    const tryon = collection === 'fitchecks' && row?.tryon ? store!.put('tryons', row.tryon.id, row.tryon.data, row.tryon.updated) : undefined;
+    return { saved, tryon };
+  };
+  if (!list) {
+    if (!row?.tryon) return save().saved;
+    store!.db.exec('BEGIN IMMEDIATE');
+    try {
+      const both = save();
+      store!.db.exec('COMMIT');
+      return { ...both.saved, tryon: both.tryon };
+    } catch (error) {
+      store!.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  return list.transaction(() => {
+    const moved = native() && fitCollections.includes(collection);
+    // A newer clock must not win: the page has to have seen what it replaces.
+    if (moved && (store!.get(collection, id)?.updated ?? 0) !== row?.expected) return 'stale';
+    const { saved, tryon } = save();
+    if (moved) {
+      if (collection === 'tryons' && saved) linkTryon(list, id, saved.data);
+      if (tryon) linkTryon(list, tryon.id, tryon.data);
+      if (collection === 'settings' && id === 'measurements') list.save('sizing', list.require('sizing', 'default'));
+    }
+    return tryon ? { ...saved, tryon } : saved;
+  });
+}
+
 async function sendProfile(res: ServerResponse, refresh: boolean): Promise<void> {
-  const status = refresh && notes ? await notes.refresh() : undefined;
+  const status = refresh && notes && !native() ? await notes.refresh() : undefined;
   try {
+    if (native()) {
+      // Notes are no longer read into the profile, so there is nothing to refresh.
+      if (refresh) {
+        res.writeHead(409).end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ...projectFit(list!), wishlist: wishes(list!), wishlistFromList: true, notesEnabled: false }));
+      return;
+    }
     const base =
       profilePath && existsSync(profilePath)
         ? (JSON.parse(readFileSync(profilePath, 'utf8')) as Partial<ProfileData>)
@@ -361,11 +423,11 @@ async function productRoute(req: IncomingMessage, res: ServerResponse): Promise<
       const who = MODE_LABELS[mode];
       send({ step: `Asking ${who} to read the sizing and fit details` });
       try {
-        if (notes && !notes.profile && notes.pending) {
+        if (!native() && notes && !notes.profile && notes.pending) {
           send({ step: 'Reading your fit profile' });
           await notes.pending;
         }
-        const ai = await ask(product.digest || '', notes?.profile);
+        const ai = await ask(product.digest || '', native() ? contextOf(list!) : notes?.profile);
         if (ai?.style) product.style = ai.style;
         merge(product, ai);
         product.ai = mode;
@@ -420,8 +482,9 @@ async function fitRoute(req: IncomingMessage, res: ServerResponse): Promise<void
     });
     if (!images.length) throw new FetchError('Add at least one photo.');
     send({ step: 'The model is studying how the garment sits on you' });
-    if (notes && !notes.profile) await notes.pending;
-    const prior = notes?.profile && fitContext(notes.profile, context?.garment?.brand);
+    if (!native() && notes && !notes.profile) await notes.pending;
+    const known = native() ? contextOf(list!) : notes?.profile;
+    const prior = known && fitContext(known, context?.garment?.brand);
     const result = await fitCheck({ photos: images, context: { ...context, prior } });
     send({ result });
   } catch (e) {

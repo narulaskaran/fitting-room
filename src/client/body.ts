@@ -3,10 +3,9 @@ import {
   bodyFields,
   bodyModel,
   cleanShape,
-  groupOf,
-  learnedEase,
+  enteredBody,
   previewSize,
-  recommend,
+  suggestFor,
   shapeFromBody,
   type RecommendProductInput,
 } from '../shared/sizing.js';
@@ -28,33 +27,10 @@ import type {
 import { refs, savedShape, storeRefs, storeShape } from './storage.js';
 import { isDemo, ready, reshape } from './viewer.js';
 
-export function enteredMeasurements(): Partial<Record<BodyFieldKey, number>> {
-  const b = refs().body || {};
-  const out: Partial<Record<BodyFieldKey, number>> = {};
-  for (const [k, label] of Object.entries(bodyFields) as Array<[BodyFieldKey, string]>) {
-    const v = b[label];
-    if (v != null && v > 0) out[k] = v;
-  }
-  return out;
-}
+export const enteredMeasurements = (): BodyMeasurements => enteredBody(refs());
 
 export function myBody(checks: FitCheckRecord[]): BodyModelResult {
   return bodyModel(enteredMeasurements(), checks);
-}
-
-export function favoriteFor(id: number): BodyMeasurements | null {
-  const f = refs()[`favorite${id}`];
-  if (!f) return null;
-  const map: Record<string, [string, number]> =
-    groupOf(id) === 0
-      ? { chest: ['Chest width', 2], shoulders: ['Shoulders', 1], length: ['Length', 1] }
-      : { waist: ['Waist width', 2], inseam: ['Inseam', 1], thigh: ['Thigh width', 2] };
-  const out: BodyMeasurements = {};
-  for (const [k, [label, mult]] of Object.entries(map)) {
-    const v = f[label];
-    if (v != null && v > 0) out[k as ColumnKey] = v * mult;
-  }
-  return Object.keys(out).length ? out : null;
 }
 
 export function suggestSize(
@@ -63,23 +39,7 @@ export function suggestSize(
   profile: ProfileData,
   checks: FitCheckRecord[],
 ): Recommendation {
-  const body = myBody(checks).values;
-  return recommend({
-    product,
-    id,
-    body,
-    pref: refs().pref || 'regular',
-    favorite: favoriteFor(id),
-    history: profile.items,
-    brandRules: profile.brand_rules,
-    baseline: {
-      tops: profile.baseline[0],
-      pants: profile.baseline[1],
-      shorts: profile.sizes?.shorts,
-      shoes: profile.baseline[2],
-    },
-    learned: learnedEase(checks, body),
-  });
+  return suggestFor(product, id, profile, refs(), checks);
 }
 
 export function setShape(shape: Partial<BodyShape>, source: SavedShape['source']): void {

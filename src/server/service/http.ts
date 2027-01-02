@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { sameSite } from '../origin.js';
 import { agentsAllowed, listStarted, startList } from './access.js';
 import type { Call, Core, Row } from './core.js';
-import { API_VERSION, execute, guidance, type Operation, operations } from './operations.js';
+import { API_VERSION, available, execute, guidance, type Operation, operations } from './operations.js';
 import { check, fromQuery, object, publish, type Schema, ServiceError, text, whole } from './schema.js';
 import { limits, markSeen, readiness, studioAlerts } from './watches.js';
 
@@ -181,7 +181,7 @@ export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResp
       res.setHeader('Allow', methods.join(', '));
       throw new ServiceError(405, 'method_not_allowed', 'Use ' + methods.join(' or '));
     }
-    if (!found.length) return sendJson(res, 200, openapi());
+    if (!found.length) return sendJson(res, 200, openapi(available(core)));
     const { op, pattern } = found.find((r) => r.op.method === req.method)!;
     if (op.method !== 'GET' && url.search) throw new ServiceError(400, 'invalid_input', 'Put arguments in the body, not the address');
     const body = op.method === 'GET' ? fromQuery(url.searchParams, op.input) : await readJson(req);
@@ -209,11 +209,11 @@ export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResp
   }
 }
 
-export function openapi(): Row {
+export function openapi(offered: readonly Operation[] = operations): Row {
   const paths: Record<string, Row> = {};
   const header = (name: string, description: string, required: boolean) => ({ name, in: 'header', required, description, schema: { type: 'string' } });
   const error = { description: 'Error with a stable code', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } };
-  for (const op of operations) {
+  for (const op of offered) {
     const { id, ...fields } = op.input.properties || {};
     const required = op.input.required?.filter((k) => k !== 'id');
     const result = { description: 'Result', content: { 'application/json': { schema: { type: 'object', properties: Object.fromEntries(op.returns.map((k) => [k, {}])) } } } };
@@ -321,7 +321,7 @@ export async function mcpRoute(core: Core, req: IncomingMessage, res: ServerResp
       case 'ping':
         return answer(id, { result: {} });
       case 'tools/list':
-        return answer(id, { result: { tools: operations.map(tool) } });
+        return answer(id, { result: { tools: available(core).map(tool) } });
       case 'tools/call': {
         const op = operations.find((o) => o.name === params.name);
         return op ? answer(id, { result: callTool(core, op, params.arguments ?? {}) }) : refuse(id, -32602, 'Unknown tool');

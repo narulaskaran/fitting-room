@@ -71,6 +71,11 @@ export function webhook(dir: string, action: string[], from: From = {}) {
   return command('webhook.js', dir, action, from);
 }
 
+/** The command that moves sizing into the database after a review. */
+export function fitReview(dir: string, action: string | string[], from: From = {}) {
+  return command('fit-review.js', dir, [action].flat(), from);
+}
+
 /** The command that reviews older records. */
 export function review(dir: string, action: string | string[], from: From = {}) {
   return command('list-review.js', dir, [action].flat(), from);
