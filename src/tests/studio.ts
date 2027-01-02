@@ -20,14 +20,14 @@ export function scratch(t: TestContext): string {
   return dir;
 }
 
-export async function startStudio(t: TestContext, dir: string, data = true) {
+export async function startStudio(t: TestContext, dir: string, data = true, extra: Record<string, string> = {}) {
   const port = await new Promise<number>((done) => {
     const probe = createServer().listen(0, '127.0.0.1', () => {
       const { port: free } = probe.address() as AddressInfo;
       probe.close(() => done(free));
     });
   });
-  const env = { PATH: process.env.PATH, HOME: dir, PORT: String(port), FITTING_ROOM_AI: 'off', FITTING_ROOM_NOTES: '0', ...(data ? { FITTING_ROOM_DATA: dir } : {}) };
+  const env = { PATH: process.env.PATH, HOME: dir, PORT: String(port), FITTING_ROOM_AI: 'off', FITTING_ROOM_NOTES: '0', ...extra, ...(data ? { FITTING_ROOM_DATA: dir } : {}) };
   let log = '';
   const child = spawn(process.execPath, [resolve('dist/server/serve.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const gone = new Promise<void>((done) => child.once('exit', () => done()));
@@ -64,6 +64,11 @@ export async function startStudio(t: TestContext, dir: string, data = true) {
 /** The command a person runs next to the studio. */
 export function access(dir: string, action: string | string[] = [], from: From = {}) {
   return command('agent-access.js', dir, [action].flat(), from);
+}
+
+/** The command that chooses where notifications go. */
+export function webhook(dir: string, action: string[], from: From = {}) {
+  return command('webhook.js', dir, action, from);
 }
 
 /** The command that reviews older records. */

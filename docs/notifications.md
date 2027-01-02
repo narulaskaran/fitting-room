@@ -1,0 +1,61 @@
+# Notifications
+
+The studio can tell one receiver of yours that a watched price met its limit, or that a [price watch](agents.md#watch-a-price) needs attention. It is off until you choose a destination. No agent, web page or API call can set one.
+
+```sh
+docker compose exec fitting-room node dist/server/webhook.js set https://hooks.example.com/fitting-room
+docker compose exec fitting-room node dist/server/webhook.js test
+docker compose exec fitting-room node dist/server/webhook.js status
+```
+
+`set` prints a signing secret once. Give it to your receiver and keep it private. Run `set` again to change the address or replace the secret; anything still queued for the old one is dropped. `off` stops sending. Alerts are recorded either way. Only events that happen after `set` are sent.
+
+## What is sent
+
+A JSON `POST` in the [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) format:
+
+```json
+{"version":1,"id":"evt_sample","type":"price.qualified","timestamp":"2030-01-01T12:00:00.000Z","data":{"watch_id":"watch_sample","revision":3,"price_minor":7500,"currency":"USD","observed_at":"2030-01-01T11:59:58.000Z"}}
+```
+
+| `type` | `data` |
+| --- | --- |
+| `price.qualified` | `watch_id`, `revision`, `price_minor`, `currency`, `observed_at` |
+| `watch.degraded` | `watch_id`, `incident_id`, `reason`, `last_verified_at` (or `null`) |
+| `webhook.test` | empty |
+
+No listing address, option, note or profile detail is included. Read the watch by its ID for those. Events can arrive late or out of order, so check the watch before acting.
+
+## Verify it
+
+| Header | Value |
+| --- | --- |
+| `webhook-id` | The event ID, the same on every attempt |
+| `webhook-timestamp` | Unix seconds of this attempt |
+| `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of `id.timestamp.body` |
+
+The HMAC key is the secret without `whsec_`, base64 decoded. Use a Standard Webhooks library where you can. Compare in constant time over the raw bytes, reject timestamps more than five minutes away, and remember IDs for at least eight days so a repeat is acknowledged without acting twice. Answer with a 2xx within ten seconds, after you have stored the message.
+
+To check your code, this secret, ID and timestamp:
+
+```text
+secret     whsec_c2FtcGxlLWtleS1mb3ItZG9jdW1lbnRhdGlvbi0zMmI=
+id         evt_sample
+timestamp  1893499200
+body       {"version":1,"id":"evt_sample","type":"webhook.test","timestamp":"2030-01-01T12:00:00.000Z","data":{}}
+signature  v1,4pcbFOIzTElD4UJquYvG0oCgJlFBGSdfmo2b7tf34Ss=
+```
+
+## Delivery
+
+Anything but a 2xx is retried after about 1, 5 and 30 minutes, 2 hours, then every 6 hours, for up to a day. A message can arrive more than once, and a long outage can outlast the retries. `status` and each alert's `delivery` show what happened. A 2xx means your receiver took it, not that anyone saw it.
+
+- A price message is dropped when the price goes above the limit, sells out or is beaten by a lower one, when a new limit no longer covers it, or when the watch is paused or retired. Changing how often it is checked, or a limit the price still meets, keeps it queued.
+- A price message waits while a check is failing or overdue. It also waits if the price rises but still meets the limit: the lower price is sent only if it returns within the day, and expires otherwise.
+- A "needs attention" message is dropped when the watch recovers, pauses or retires. If one dropped by a pause was never delivered and a check fails again after you resume, it is sent then. One about a gap, such as the server having been off, waits up to five minutes for the next check first.
+
+## Destinations
+
+Use `https` on a public address. Redirects are not followed. For a receiver on your own network, set its exact address in `.env` as `FITTING_ROOM_WEBHOOK_PRIVATE_URL`, run `docker compose up -d` so the container is recreated with it (`restart` does not reread `.env`), then `set` that same address. That address must lead only to this computer or a private network. Plain `http` is allowed only for it, so use it only on a network you trust. Public, link-local and cloud metadata addresses are refused there.
+
+The secret is stored encrypted with a key in `webhook.key` in the data directory. To keep the key apart from backups of that directory, set `FITTING_ROOM_WEBHOOK_KEY` to 32 random bytes in base64 (`openssl rand -base64 32`) in `.env`, run `docker compose up -d`, then run `set`.

@@ -1,0 +1,320 @@
+// Signed notifications: what is sent, retried, held and dropped. Every value is made up.
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import test, { type TestContext } from 'node:test';
+import { Checker } from '../server/service/checker.js';
+import { Core } from '../server/service/core.js';
+import { sweep } from '../server/service/watches.js';
+import { checkDestination, configure, type Post, post, privateAddress, remove, Sender, sendTest, sign, status } from '../server/service/webhooks.js';
+import { access, scratch, startStudio, webhook } from './studio.js';
+import { lab, MINUTE } from './watching.js';
+
+const KEY = () => Buffer.alloc(32, 7);
+
+/** The check a receiver does, written without the sender's code. */
+const verifies = (secret: string, h: Record<string, string | string[] | undefined>, body: string): boolean =>
+  h['webhook-signature'] === 'v1,' + createHmac('sha256', Buffer.from(secret.slice(6), 'base64')).update(`${h['webhook-id']}.${h['webhook-timestamp']}.${body}`).digest('base64');
+
+function notified(t: TestContext) {
+  const studio = lab(t);
+  const seen: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+  const receiver = { status: 200 };
+  const send: Post = async (url, headers, body) => (seen.push({ url, headers, body }), receiver.status);
+  const sender = new Sender(studio.core, KEY, send);
+  const secret = configure(studio.core, KEY, 'https://hooks.example.com/in');
+  const sent = async () => {
+    await sender.tick();
+    return seen.map((s) => JSON.parse(s.body));
+  };
+  /** A confirmed watch whose first active check already qualifies. */
+  const alerted = async () => {
+    studio.store.price = '70.00';
+    return studio.active({ interval_minutes: 60 });
+  };
+  const delivery = () => studio.alerts().at(-1).delivery;
+  /** Moves the clock without running a check. */
+  const later = (minutes: number) => new Sender(new Core(studio.core.db, () => studio.core.now() + minutes * MINUTE), KEY, send).tick();
+  return { ...studio, seen, receiver, sender, secret, sent, alerted, delivery, later };
+}
+
+test('the documented signature verifies and an altered body does not', () => {
+  const secret = 'whsec_' + Buffer.from('sample-key-for-documentation-32b').toString('base64');
+  const body = '{"version":1,"id":"evt_sample","type":"webhook.test","timestamp":"2030-01-01T12:00:00.000Z","data":{}}';
+  assert.equal(sign(secret, 'evt_sample', 1893499200, body), 'v1,4pcbFOIzTElD4UJquYvG0oCgJlFBGSdfmo2b7tf34Ss=');
+  const headers = { 'webhook-id': 'evt_sample', 'webhook-timestamp': '1893499200', 'webhook-signature': sign(secret, 'evt_sample', 1893499200, body) };
+  assert.equal(verifies(secret, headers, body), true);
+  assert.equal(verifies(secret, headers, body.replace('{}', '{"a":1}')), false);
+});
+
+test('a price notice says only what is needed, and retries it unchanged until it is accepted', async (t) => {
+  const { core, seen, receiver, sender, secret, alerted, delivery, later } = notified(t);
+  receiver.status = 500;
+  const id = await alerted();
+  await sender.tick();
+  await sender.tick();
+  assert.equal(seen.length, 1, 'a retry waits');
+  assert.deepEqual([delivery().state, delivery().attempts, delivery().last_error], ['pending', 1, 'HTTP 500']);
+  const { data, ...envelope } = JSON.parse(seen[0].body);
+  assert.deepEqual(Object.keys(envelope), ['version', 'id', 'type', 'timestamp']);
+  assert.deepEqual(Object.keys(data), ['watch_id', 'revision', 'price_minor', 'currency', 'observed_at']);
+  assert.deepEqual([data.watch_id, data.price_minor, data.revision], [id, 7000, 2]);
+  assert.equal(seen[0].body.includes('Black') || seen[0].body.includes('example.com'), false);
+  assert.equal(JSON.stringify(core.meta('webhook')).includes(secret.slice(6)), false, 'the secret is not stored in the clear');
+  receiver.status = 204;
+  await later(2);
+  assert.deepEqual([seen.length, seen[1].body, seen[1].headers['webhook-id']], [2, seen[0].body, seen[0].headers['webhook-id']]);
+  assert.notEqual(seen[1].headers['webhook-signature'], seen[0].headers['webhook-signature']);
+  assert.equal(seen.every((s) => verifies(secret, s.headers, s.body)), true);
+  assert.equal(delivery().state, 'delivered');
+});
+
+test('retries end after a day and the alert stays', async (t) => {
+  const { core, store, receiver, sender, advance, alerted, delivery, seen } = notified(t);
+  receiver.status = 503;
+  await alerted();
+  for (let i = 0; i < 40; i++) {
+    await sender.tick();
+    await advance(60);
+  }
+  assert.equal(['exhausted', 'expired'].includes(delivery().state), true);
+  assert.equal(seen.length >= 7 && seen.length <= 9, true, String(seen.length));
+  assert.equal(new Set(seen.map((s) => s.headers['webhook-id'])).size, 1);
+  assert.equal(store.price, '70.00');
+  assert.equal(core.all('SELECT * FROM svc_events').length, 1);
+});
+
+test('a price is held while it cannot be vouched for, and dropped once it is wrong', async (t) => {
+  const { store, sender, advance, active, edit, alerts, sent, delivery, later } = notified(t);
+  store.price = '70.00';
+  const id = await active({ interval_minutes: 60 });
+  store.fail = 'blocked';
+  await advance(70);
+  assert.equal((await sent()).length, 0, 'a failed check holds it');
+  store.fail = '';
+  store.price = '71.00';
+  await advance(130);
+  assert.equal((await sent()).length, 0, 'another price is not the one announced');
+  store.price = '70.00';
+  await advance(70);
+  assert.equal((await sent()).length, 1);
+
+  // Each of these makes a queued notice wrong.
+  const drop = async (reason: string, change: () => unknown) => {
+    store.price = '90.00';
+    await advance(70);
+    store.price = '70.00';
+    await advance(70);
+    await change();
+    assert.deepEqual([delivery().state, delivery().last_error], ['cancelled', reason], reason);
+  };
+  await drop('above_limit', async () => {
+    store.price = '90.00';
+    await advance(70);
+  });
+  await drop('sold_out', async () => {
+    store.stock = 'SoldOut';
+    await advance(70);
+    store.stock = 'InStock';
+  });
+  await drop('limit_changed', () => edit(id, { max_minor: 6000 }));
+  edit(id, { max_minor: 7500 });
+  await advance(70);
+  await drop('watch_paused', () => edit(id, { status: 'paused' }));
+  await sender.tick();
+  await later(100);
+  assert.equal(alerts().length > 4, true);
+  assert.equal((await sent()).length, 1);
+});
+
+test('a price is not sent once its check is overdue', async (t) => {
+  const { seen, alerted, later } = notified(t);
+  await alerted();
+  await later(90);
+  assert.equal(seen.length, 0);
+});
+
+test('a gap noticed at startup waits for the first check, and is not sent if that check succeeds', async (t) => {
+  const { core, store, source, sent, incidents, advance, active } = notified(t);
+  await active({ interval_minutes: 60 });
+  let time = core.now() + 800 * MINUTE;
+  const back = new Core(core.db, () => time);
+  const seen: string[] = [];
+  const sender = new Sender(back, KEY, async (_u, _h, body) => (seen.push(body), 200));
+  const checker = new Checker(back, source);
+  checker.tick();
+  await sender.tick();
+  assert.equal(seen.length, 0);
+  await checker.idle();
+  await sender.tick();
+  assert.deepEqual([seen.length, incidents()[0].delivery.state, incidents()[0].delivery.last_error], [0, 'cancelled', 'recovered']);
+  // The same gap with a check that fails is told at once.
+  store.fail = 'blocked';
+  time += 800 * MINUTE;
+  const next = new Checker(back, source);
+  next.tick();
+  await sender.tick();
+  assert.equal(seen.length, 0);
+  await next.idle();
+  await sender.tick();
+  assert.equal(seen.length, 1);
+  const { data } = JSON.parse(seen[0]);
+  assert.deepEqual(Object.keys(data), ['watch_id', 'incident_id', 'reason', 'last_verified_at']);
+  await advance(0);
+  assert.equal((await sent()).length, 0, 'delivered once');
+});
+
+test('a gap is still told when no check settles in time', async (t) => {
+  const { core, active } = notified(t);
+  await active({ interval_minutes: 60 });
+  let time = core.now() + 800 * MINUTE;
+  const back = new Core(core.db, () => time);
+  const seen: string[] = [];
+  const sender = new Sender(back, KEY, async (_u, _h, body) => (seen.push(JSON.parse(body).type), 200));
+  // Opened at startup, with no check having run yet.
+  sweep(back);
+  await sender.tick();
+  time += 5 * MINUTE;
+  await sender.tick();
+  assert.deepEqual(seen, ['watch.degraded']);
+});
+
+test('a notice dropped by a pause returns on a fresh failure, once and unchanged', async (t) => {
+  const { core, store, receiver, seen, sender, advance, active, edit, incidents, later } = notified(t);
+  const id = await active({ interval_minutes: 60 });
+  receiver.status = 500;
+  store.fail = 'blocked';
+  for (let i = 0; i < 3; i++) await advance(300);
+  await sender.tick();
+  assert.equal(seen.length, 1);
+  edit(id, { status: 'paused' });
+  assert.equal(incidents()[0].delivery.state, 'cancelled');
+  receiver.status = 200;
+  edit(id, { status: 'active' });
+  await sender.tick();
+  assert.equal(seen.length, 1, 'resuming alone sends nothing');
+  await advance(0);
+  await sender.tick();
+  assert.deepEqual([seen.length, seen[1].body, incidents()[0].delivery.state], [2, seen[0].body, 'delivered']);
+  // Once accepted, later pauses and failures never send it again.
+  edit(id, { status: 'paused' });
+  edit(id, { status: 'active' });
+  await advance(0);
+  await later(10);
+  assert.equal(seen.length, 2);
+  store.fail = '';
+  await advance(1500);
+  await sender.tick();
+  assert.equal(seen.length, 2, 'recovery sends nothing');
+
+  // A dropped notice is not carried to a new destination, and recovery does not revive one.
+  receiver.status = 500;
+  store.fail = 'blocked';
+  for (let i = 0; i < 3; i++) await advance(300);
+  await sender.tick();
+  edit(id, { status: 'paused' });
+  configure(core, KEY, 'https://hooks.example.com/other');
+  edit(id, { status: 'active' });
+  await advance(0);
+  await sender.tick();
+  assert.equal(seen.length, 3);
+});
+
+test('a notice accepted while its watch was being paused is not sent again', async (t) => {
+  const { core, store, advance, active, edit, incidents } = notified(t);
+  const id = await active({ interval_minutes: 60 });
+  store.fail = 'blocked';
+  for (let i = 0; i < 3; i++) await advance(300);
+  let calls = 0;
+  const sender = new Sender(core, KEY, async () => {
+    calls++;
+    edit(id, { status: 'paused' });
+    return 200;
+  });
+  await sender.tick();
+  assert.equal(incidents()[0].delivery.state, 'delivered');
+  edit(id, { status: 'active' });
+  await advance(0);
+  await sender.tick();
+  assert.equal(calls, 1);
+});
+
+test('the pinned address is private, however it is written', async () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.31.0.9', '192.168.1.5', '100.100.1.1', '::1', 'fd12::1', '::ffff:10.0.0.1', '::ffff:c0a8:105']) assert.equal(privateAddress(ip), true, ip);
+  for (const ip of ['8.8.8.8', '::ffff:8.8.8.8', '::ffff:808:808', '2606:4700::1111', '169.254.169.254', '::ffff:a9fe:a9fe', 'fe80::1', '100.100.100.200', 'fd00:ec2::254', 'fd20:ce::254', '0.0.0.0', '::', 'hooks.example.com']) {
+    assert.equal(privateAddress(ip), false, ip);
+  }
+  for (const url of ['http://8.8.8.8/in', 'http://[::ffff:8.8.8.8]/in', 'http://169.254.169.254/latest', 'https://8.8.8.8/in']) {
+    assert.throws(() => checkDestination(url, url), { code: 'invalid_input' }, url);
+    process.env.FITTING_ROOM_WEBHOOK_PRIVATE_URL = url;
+    try {
+      await assert.rejects(post(url, {}, '{}'), url);
+    } finally {
+      delete process.env.FITTING_ROOM_WEBHOOK_PRIVATE_URL;
+    }
+  }
+});
+
+test('a new destination hears nothing old, and off means off', async (t) => {
+  const { core, store, receiver, seen, sender, alerted, sent, alerts, later } = notified(t);
+  receiver.status = 500;
+  await alerted();
+  await sender.tick();
+  const secret = configure(core, KEY, 'https://hooks.example.com/other');
+  receiver.status = 200;
+  await later(10);
+  assert.equal(seen.length, 1);
+  const id = sendTest(core);
+  assert.equal((await sent()).length, 2);
+  assert.deepEqual([seen[1].url, JSON.parse(seen[1].body).type, JSON.parse(seen[1].body).data], ['https://hooks.example.com/other', 'webhook.test', {}]);
+  assert.equal(verifies(secret, seen[1].headers, seen[1].body), true);
+  assert.deepEqual(status(core).recent.map((r) => [r.event_id, r.state]), [[id, 'delivered']]);
+  assert.equal(alerts().some((a: any) => a.id === id), false, 'a test is not an alert');
+  remove(core);
+  assert.deepEqual(status(core), { url: null, recent: [] });
+  assert.throws(() => sendTest(core), { code: 'not_configured' });
+  assert.equal(store.price, '70.00');
+});
+
+test('destinations are public https, except the one pinned private address', async () => {
+  for (const url of ['http://hooks.example.com/', 'https://user:pw@hooks.example.com/', 'ftp://hooks.example.com/', 'https://127.0.0.1/', 'https://[::1]/', 'https://10.0.0.1/', 'nonsense']) {
+    assert.throws(() => checkDestination(url, undefined), { code: 'invalid_input' }, url);
+  }
+  const pinned = 'http://receiver.internal:9000/in';
+  assert.equal(checkDestination(pinned, pinned).private, true);
+  assert.throws(() => checkDestination('http://receiver.internal:9000/other', pinned), { code: 'invalid_input' });
+  await assert.rejects(post('https://169.254.169.254/latest', {}, '{}'));
+});
+
+test('the owner sets a destination by command and the running studio delivers to it', async (t) => {
+  const got: Array<{ headers: Record<string, any>; body: string }> = [];
+  const receiver = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      got.push({ headers: req.headers, body });
+      res.writeHead(204).end();
+    });
+  });
+  await new Promise<void>((done) => receiver.listen(0, '127.0.0.1', done));
+  t.after(() => receiver.close());
+  const url = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/in`;
+  const env = { FITTING_ROOM_WEBHOOK_PRIVATE_URL: url };
+  const dir = scratch(t);
+  await startStudio(t, dir, true, env);
+  assert.match(webhook(dir, ['set', url], { env }).text, /shared list/);
+  assert.equal(access(dir, 'on').status, 0);
+  assert.equal(webhook(dir, ['set', url]).status, 1, 'plain http is refused unless pinned');
+  const set = webhook(dir, ['set', url], { env });
+  assert.equal(set.status, 0, set.text);
+  const secret = set.text.match(/whsec_\S+/)![0];
+  assert.match(webhook(dir, ['test'], { env }).text, /queued/);
+  for (let i = 0; i < 150 && !got.length; i++) await new Promise((done) => setTimeout(done, 100));
+  assert.equal(verifies(secret, got[0].headers, got[0].body), true);
+  let report = '';
+  for (let i = 0; i < 50 && !/delivered/.test(report); i++) report = webhook(dir, ['status'], { env }).text;
+  assert.match(report, /delivered/);
+  assert.equal(report.includes(secret), false);
+  assert.match(webhook(dir, ['off'], { env }).text, /off/);
+});

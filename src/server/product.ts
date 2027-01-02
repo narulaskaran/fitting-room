@@ -48,7 +48,7 @@ type LookupCallback = (
   family?: number,
 ) => void;
 
-function safeLookup(hostname: string, options: dns.LookupOptions, cb: LookupCallback): void {
+export function safeLookup(hostname: string, options: dns.LookupOptions, cb: LookupCallback): void {
   dns.lookup(hostname, { all: true, verbatim: true }, (err, addrs) => {
     if (err) return cb(err);
     const bad = addrs.find((a) => !isPublicAddress(a.address));

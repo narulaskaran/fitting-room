@@ -4,7 +4,7 @@ The demo listens on loopback. For a configured instance, set `FITTING_ROOM_DATA`
 
 With `FITTING_ROOM_DATA` set, looks, considered products, fit checks (including small photo thumbnails), try-ons, measurements, garment references and body proportions are stored in `studio.db` in that directory. Browsers reaching the same instance share these records. Use a separate directory and origin per profile. Without it, the demo saves only in current browser local storage and IndexedDB.
 
-The Docker Compose volume `fitting-room-data` holds server data and Codex login under `/data`. Back up the volume privately and stop the service before copying. For a live database-only backup, use SQLite's `.backup` command on `studio.db`. `docker compose down -v` deletes the volume.
+The Docker Compose volume `fitting-room-data` holds server data and Codex login under `/data`. Back up the volume privately and stop the service before copying. For a live database-only backup, use SQLite's `.backup` command on `studio.db`. `docker compose down -v` deletes the volume. If [notifications](notifications.md) are on, the volume and its backups also hold their signing key, unless you set one in `.env`.
 
 ```sh
 mkdir -m 700 ../studio-backup

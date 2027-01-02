@@ -70,7 +70,7 @@ export const operations: readonly Operation[] = [
     input: object({}), returns: ['version', 'instance_id', 'features', 'operations', 'limits', 'guidance'],
     run: (core) => ({
       version: API_VERSION, instance_id: core.meta<{ id: string }>('instance')!.id,
-      features: { list: true, watches: true, percentage_drops: false, webhooks: false, fit: false, setup: false, photo_fitting: false },
+      features: { list: true, watches: true, percentage_drops: false, webhooks: true, fit: false, setup: false, photo_fitting: false },
       operations: operations.map((op) => op.name),
       limits: {
         page_size: paging.limit.maximum,
@@ -154,8 +154,8 @@ export const operations: readonly Operation[] = [
     returns: ['alerts', 'last_sequence'], run: listAlerts,
   },
   {
-    name: 'get_alert', title: 'Get alert', method: 'GET', path: '/alerts/{id}', description: 'One alert and whether it still applies.',
-    input: object({ id }, ['id']), returns: ['id', 'sequence', 'type', 'watch_id', 'at', 'data', 'current', 'ended_reason'],
+    name: 'get_alert', title: 'Get alert', method: 'GET', path: '/alerts/{id}', description: 'One alert, whether it still applies and how its notification went.',
+    input: object({ id }, ['id']), returns: ['id', 'sequence', 'type', 'watch_id', 'at', 'data', 'current', 'ended_reason', 'delivery'],
     run: (core, _call, args) => getAlert(core, args.id as string),
   },
 ];
