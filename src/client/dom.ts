@@ -26,6 +26,7 @@ export const icons = {
   shoe: 'M3 10q1 2 5 1l3-4 4 5 6 3v4H3zM3 16h18m-7-5-2 2m5 0-1 1',
   close: 'M6 6l12 12M18 6 6 18',
   arrow: 'M4 12h16m-6-6 6 6-6 6',
+  bell: 'M6 17h12l-2-3V9a4 4 0 0 0-8 0v5zM10 20h4',
   bag: 'M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2',
   link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 4a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
 } as const;

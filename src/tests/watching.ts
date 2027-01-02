@@ -14,10 +14,11 @@ export const MINUTE = 60_000;
 let keys = 0;
 export const nextKey = (): number => ++keys;
 
-export function lab(t: TestContext) {
-  const db = new DatabaseSync(join(scratch(t), 'studio.db'));
+export function lab(t: TestContext, { file = '', from = Date.UTC(2030, 0, 1) } = {}) {
+  const db = new DatabaseSync(file || join(scratch(t), 'studio.db'));
+  db.exec('PRAGMA busy_timeout=5000');
   t.after(() => db.close());
-  let time = Date.UTC(2030, 0, 1);
+  let time = from;
   const core = new Core(db, () => time);
   startList(core, () => []);
   const store = { price: '80.00', stock: 'InStock', fail: '', requests: 0 };

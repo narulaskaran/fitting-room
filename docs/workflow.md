@@ -12,6 +12,14 @@ With a data directory, **Considering → My list** keeps pieces you want, own or
 
 If the studio already has clothing records, [review them](agents.md#bring-in-older-records) before starting a list. The demo has no list.
 
+## Price watches
+
+**Watch price** on a piece with a link asks for the currency the store charges in, the most you would pay and how often to check (every 360 minutes unless you say otherwise, from 15 minutes to 30 days). The studio checks by itself, without an agent or a model. Nothing is bought.
+
+A watch starts only after it has settled on one exact variant. Under **Considering → Price watches**, open it to confirm what the store's page showed, or to choose among variants when your options fit more than one. There you can also change the limit or frequency, check now, pause, resume and retire, and read its recent checks and alerts. [What can be watched](agents.md#watch-a-price) is the same for you and for agents.
+
+A mark appears in the header when there is a new alert, a watch needs attention, checks have stopped or notifications were not delivered. Opening the list clears new alerts; the rest stays until it is put right. Alerts and their history work without a [notification receiver](notifications.md). The mark and the list need a data directory.
+
 ## Fit checks
 
 **Fit check** (sidebar footer or My fit → My measurements) takes up to four photos, the size worn and fit feedback. Analysis compares visible cues with garment measurements and earlier fit checks, then returns per-area fit, body measurement estimates with ranges, size advice and refined preview proportions.

@@ -4,6 +4,7 @@ import test from 'node:test';
 import { robotsDisallow, structuredSource } from '../server/service/checker.js';
 import { findOffer, type Target, toMinor, UnknownOffer } from '../server/service/offers.js';
 import { group, page, URL_, variant, variants } from './pages.js';
+import { decimalOf, parseMinor } from '../shared/money.js';
 
 const target = (options: Record<string, string>, extra: Partial<Target> = {}): Target => ({ url: URL_, product_id: null, variant_id: null, options, ...extra });
 const unknown = (reason: string) => (e: unknown) => e instanceof UnknownOffer && (assert.equal(e.reason, reason), true);
@@ -150,4 +151,14 @@ test('the source obeys the store: robots rules, refusals and retry hints', async
   assert.deepEqual(asked, ['https://shop.example.com/robots.txt'], 'a refused page is never requested');
   for (const [status, reason] of [[403, 'blocked'], [404, 'not_found'], [500, 'store_error']] as const) await assert.rejects(source(status)(t), unknown(reason));
   await assert.rejects(source(429, '', '', '120')(t), (e) => e instanceof UnknownOffer && e.reason === 'rate_limited' && e.retryAfter === 120_000);
+});
+
+test('a typed amount becomes minor units exactly or not at all', () => {
+  assert.equal(parseMinor(' 50.50 ', 'USD'), 5050);
+  assert.equal(parseMinor('50.', 'USD'), 5000);
+  assert.equal(parseMinor('5000', 'JPY'), 5000);
+  assert.equal(parseMinor('1.234', 'KWD'), 1234);
+  for (const [text, currency] of [['50.005', 'USD'], ['1.5', 'JPY'], ['0', 'USD'], ['-1', 'USD'], ['1,50', 'USD'], ['', 'USD']]) assert.equal(parseMinor(text, currency), null, text);
+  assert.equal(decimalOf(5050, 'USD'), '50.50');
+  assert.equal(decimalOf(5000, 'JPY'), '5000');
 });

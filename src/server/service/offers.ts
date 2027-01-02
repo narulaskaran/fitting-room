@@ -1,5 +1,6 @@
 // Turn a store page into evidence about one exact variant. Anything short of
 // proof is "unknown" with a reason. Never a guess, a page-wide price or a default.
+import { minorDigits } from '../../shared/money.js';
 import { type JsonLdNode, jsonLd } from '../product.js';
 import { fold } from './schema.js';
 
@@ -65,18 +66,12 @@ export class UnknownOffer extends Error {
   }
 }
 
-// ISO 4217 currencies whose minor unit is not 1/100.
-const exponents: Record<string, number> = {
-  BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, JPY: 0, KMF: 0, KRW: 0, PYG: 0, RWF: 0, UGX: 0, VND: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
-  BHD: 3, IQD: 3, JOD: 3, KWD: 3, LYD: 3, OMR: 3, TND: 3,
-};
-
 /** Exact decimal to integer minor units. More precision than the currency has is an error, not rounding. */
 export function toMinor(price: unknown, currency: string): number {
   const text = typeof price === 'number' ? String(price) : typeof price === 'string' ? price.trim() : '';
   const match = text.match(/^(\d{1,9})(?:\.(\d{1,6}))?$/);
   if (!match) throw new UnknownOffer('price_invalid');
-  const digits = exponents[currency] ?? 2;
+  const digits = minorDigits(currency);
   const fraction = (match[2] || '').replace(/0+$/, '');
   if (fraction.length > digits) throw new UnknownOffer('price_invalid');
   const minor = Number(match[1] + fraction.padEnd(digits, '0'));
