@@ -1,7 +1,7 @@
 // Price watches: pinned targets, exact decisions and durable attempts. Network
 // work happens in checker.ts. Everything here runs inside SQLite transactions.
 import { type Call, changes, type Core, type Doc, newId, type Receipt, type Row } from './core.js';
-import { cancelDeliveries, DAY, deliveryOf, enqueue, releaseDeliveries } from './deliveries.js';
+import { cancelDeliveries, DAY, deliveryOf, enqueue, releaseDeliveries, restoreDeliveries } from './deliveries.js';
 import type { Item } from './items.js';
 import { type Offer, reasons, type Target, type Unknown, variantParams } from './offers.js';
 import { fold, ServiceError } from './schema.js';
@@ -336,6 +336,7 @@ export function claimDue(core: Core, busy: Set<string>, slots: number): Claim[] 
         // The previous worker died. Count it and carry on with the same watch.
         core.run("UPDATE svc_attempts SET outcome='unknown', reason='interrupted', finished_at=? WHERE watch_id=? AND outcome='running'", now, watch.id);
         fail(core, w, 'interrupted');
+        restoreDeliveries(core, watch.id);
         degrade(core, watch, GRACE);
       }
       const attempt = queue(core, watch);
@@ -393,6 +394,7 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
       if (outcome.choices) w.choices = outcome.choices;
       fail(core, w, outcome.reason, outcome.retryAfter);
       releaseDeliveries(core, doc.id);
+      restoreDeliveries(core, doc.id);
       degrade(core, doc);
       core.touch('watch', doc);
       finish('unknown', outcome.reason);

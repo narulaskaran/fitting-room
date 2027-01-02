@@ -103,7 +103,7 @@ A watch **needs attention** after three failures in a row, or two intervals with
 
 `GET /api/v1/health` tells whether checks are happening. It answers even with agent access off and holds no records: `status`, `heartbeat_at` (when the checker was last active), and the counts `watches` and `needs_attention`. `status` is `ok`, `idle` (no running watches), `stale` (the checker is silent or behind) or `off` (`FITTING_ROOM_WATCHES=0`), and the last two return HTTP 503. `ok` means checks run, not that they succeed: see `needs_attention`.
 
-A check requests the listing and the store's `robots.txt` from the studio's address. Turning agent access off does **not** stop checks. To stop them all, set `FITTING_ROOM_WATCHES=0` in `.env` and restart.
+A check requests the listing and the store's `robots.txt` from the studio's address. Turning agent access off does **not** stop checks. To stop them all, set `FITTING_ROOM_WATCHES=0` in `.env` and run `docker compose up -d` (`restart` does not reread `.env`).
 
 ## Make a change safely
 

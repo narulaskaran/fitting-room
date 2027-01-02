@@ -50,11 +50,12 @@ signature  v1,4pcbFOIzTElD4UJquYvG0oCgJlFBGSdfmo2b7tf34Ss=
 
 Anything but a 2xx is retried after about 1, 5 and 30 minutes, 2 hours, then every 6 hours, for up to a day. A message can arrive more than once, and a long outage can outlast the retries. `status` and each alert's `delivery` show what happened. A 2xx means your receiver took it, not that anyone saw it.
 
-- A price message is dropped when the price goes above the limit, sells out or is beaten by a lower one, or the watch is changed, paused or retired. It waits while a check is failing or overdue.
-- A "needs attention" message is dropped when the watch recovers, pauses or retires. One about a gap, such as the server having been off, waits up to five minutes for the next check first.
+- A price message is dropped when the price goes above the limit, sells out or is beaten by a lower one, when a new limit no longer covers it, or when the watch is paused or retired. Changing how often it is checked, or a limit the price still meets, keeps it queued.
+- A price message waits while a check is failing or overdue. It also waits if the price rises but still meets the limit: the lower price is sent only if it returns within the day, and expires otherwise.
+- A "needs attention" message is dropped when the watch recovers, pauses or retires. If one dropped by a pause was never delivered and a check fails again after you resume, it is sent then. One about a gap, such as the server having been off, waits up to five minutes for the next check first.
 
 ## Destinations
 
-Use `https` on a public address. Redirects are not followed. For a receiver on your own network, set its exact address in `.env` as `FITTING_ROOM_WEBHOOK_PRIVATE_URL`, restart, then `set` that same address. Plain `http` is allowed only for that one address, so use it only on a network you trust. Link-local and cloud metadata addresses are always refused.
+Use `https` on a public address. Redirects are not followed. For a receiver on your own network, set its exact address in `.env` as `FITTING_ROOM_WEBHOOK_PRIVATE_URL`, run `docker compose up -d` so the container is recreated with it (`restart` does not reread `.env`), then `set` that same address. That address must lead only to this computer or a private network. Plain `http` is allowed only for it, so use it only on a network you trust. Public, link-local and cloud metadata addresses are refused there.
 
-The secret is stored encrypted with a key in `webhook.key` in the data directory. To keep the key apart from backups of that directory, set `FITTING_ROOM_WEBHOOK_KEY` to 32 random bytes in base64 (`openssl rand -base64 32`) before you run `set`.
+The secret is stored encrypted with a key in `webhook.key` in the data directory. To keep the key apart from backups of that directory, set `FITTING_ROOM_WEBHOOK_KEY` to 32 random bytes in base64 (`openssl rand -base64 32`) in `.env`, run `docker compose up -d`, then run `set`.

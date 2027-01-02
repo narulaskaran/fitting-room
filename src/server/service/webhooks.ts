@@ -5,7 +5,7 @@ import dns from 'node:dns';
 import { readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
-import { isIP, type LookupFunction } from 'node:net';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { join } from 'node:path';
 import { isPublicAddress, safeLookup } from '../product.js';
 import { listStarted } from './access.js';
@@ -65,6 +65,24 @@ export function sign(secret: string, id: string, timestamp: number, body: string
 
 // ---------- Destination ----------
 
+// What the pinned address may resolve to: this computer or a private network.
+// Link-local is left out because cloud metadata services live there.
+const ranges = new BlockList();
+for (const [net, bits] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10]] as const) ranges.addSubnet(net, bits);
+ranges.addAddress('::1', 'ipv6');
+ranges.addSubnet('fc00::', 7, 'ipv6');
+// Metadata services that sit inside those ranges.
+const metadata = new BlockList();
+metadata.addAddress('100.100.100.200');
+metadata.addAddress('fd00:ec2::254', 'ipv6');
+metadata.addAddress('fd20:ce::254', 'ipv6');
+
+/** Also judges IPv4 addresses written as IPv6, which follow the IPv4 rules. */
+export function privateAddress(ip: string): boolean {
+  const family = isIP(ip) === 6 ? 'ipv6' : 'ipv4';
+  return Boolean(isIP(ip)) && ranges.check(ip, family) && !metadata.check(ip, family);
+}
+
 /** HTTPS to a public host, or the one private address pinned in the deployment. */
 export function checkDestination(raw: string, pinned = process.env.FITTING_ROOM_WEBHOOK_PRIVATE_URL): { url: URL; private: boolean } {
   let url: URL;
@@ -76,19 +94,20 @@ export function checkDestination(raw: string, pinned = process.env.FITTING_ROOM_
   if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.hash) {
     throw new ServiceError(400, 'invalid_input', 'url: expected a web address without a login or fragment');
   }
-  if (pinned && url.href === new URL(pinned).href) return { url, private: true };
-  if (url.protocol !== 'https:') throw new ServiceError(400, 'invalid_input', 'url: use https');
   const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (pinned && url.href === new URL(pinned).href) {
+    if (isIP(host) && !privateAddress(host)) throw new ServiceError(400, 'invalid_input', 'url: the pinned address must be a private one');
+    return { url, private: true };
+  }
+  if (url.protocol !== 'https:') throw new ServiceError(400, 'invalid_input', 'url: use https');
   if (isIP(host) && !isPublicAddress(host)) throw new ServiceError(400, 'invalid_input', 'url: only a public address, or the pinned private one');
   return { url, private: false };
 }
 
-// The pinned address may be private, but never link-local, where cloud metadata services live.
-const metadata = /^(169\.254\.|::ffff:(169\.254\.|a9fe:)|fe[89ab]|fd00:ec2:|0\.|::$)/i;
 const privateLookup = ((hostname: string, options: dns.LookupOptions, cb: (e: Error | null, a?: unknown, f?: number) => void) => {
   dns.lookup(hostname, { all: true }, (error, found) => {
     if (error) return cb(error);
-    if (!found.length || found.some((a) => isPublicAddress(a.address) || metadata.test(a.address))) return cb(new Error('blocked address'));
+    if (!found.length || !found.every((a) => privateAddress(a.address))) return cb(new Error('blocked address'));
     if (options?.all) cb(null, found);
     else cb(null, found[0].address, found[0].family);
   });
@@ -99,9 +118,6 @@ export type Post = (url: string, headers: Record<string, string>, body: string) 
 /** POST once. A redirect is a failure, never followed. */
 export const post: Post = async (raw, headers, body) => {
   const target = checkDestination(raw);
-  const host = target.url.hostname.replace(/^\[|\]$/g, '');
-  // A literal address is connected without a lookup, so it is judged here.
-  if (target.private && isIP(host) && metadata.test(host)) throw new Error('blocked address');
   return new Promise((resolve, reject) => {
     const lib = target.url.protocol === 'https:' ? https : http;
     const lookup = target.private ? privateLookup : (safeLookup as unknown as LookupFunction);
@@ -262,10 +278,11 @@ export class Sender {
     const now = core.now();
     const wait = Math.round(RETRIES[Math.min(attempts, RETRIES.length) - 1] * (1 + Math.random() * 0.1));
     const state = !error ? 'delivered' : now + wait >= (event.deadline as number) ? 'exhausted' : 'pending';
-    // Only the row this attempt claimed. One cancelled meanwhile stays cancelled.
+    // Only the row this attempt claimed. One cancelled meanwhile stays cancelled,
+    // unless the receiver accepted it, which is recorded so it is never sent again.
     core.run(
-      "UPDATE svc_deliveries SET state=?, last_error=?, next_at=?, lease_until=NULL, updated_at=? WHERE event_id=? AND state='sending' AND attempts=?",
-      state, error, now + wait, now, id, attempts,
+      "UPDATE svc_deliveries SET state=?, last_error=?, next_at=?, lease_until=NULL, updated_at=? WHERE event_id=? AND attempts=? AND (state='sending' OR (?='delivered' AND state='cancelled'))",
+      state, error, now + wait, now, id, attempts, state,
     );
   }
 }

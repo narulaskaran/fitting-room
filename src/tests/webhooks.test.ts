@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test';
 import { Checker } from '../server/service/checker.js';
 import { Core } from '../server/service/core.js';
 import { sweep } from '../server/service/watches.js';
-import { checkDestination, configure, type Post, post, remove, Sender, sendTest, sign, status } from '../server/service/webhooks.js';
+import { checkDestination, configure, type Post, post, privateAddress, remove, Sender, sendTest, sign, status } from '../server/service/webhooks.js';
 import { access, scratch, startStudio, webhook } from './studio.js';
 import { lab, MINUTE } from './watching.js';
 
@@ -178,6 +178,82 @@ test('a gap is still told when no check settles in time', async (t) => {
   time += 5 * MINUTE;
   await sender.tick();
   assert.deepEqual(seen, ['watch.degraded']);
+});
+
+test('a notice dropped by a pause returns on a fresh failure, once and unchanged', async (t) => {
+  const { core, store, receiver, seen, sender, advance, active, edit, incidents, later } = notified(t);
+  const id = await active({ interval_minutes: 60 });
+  receiver.status = 500;
+  store.fail = 'blocked';
+  for (let i = 0; i < 3; i++) await advance(300);
+  await sender.tick();
+  assert.equal(seen.length, 1);
+  edit(id, { status: 'paused' });
+  assert.equal(incidents()[0].delivery.state, 'cancelled');
+  receiver.status = 200;
+  edit(id, { status: 'active' });
+  await sender.tick();
+  assert.equal(seen.length, 1, 'resuming alone sends nothing');
+  await advance(0);
+  await sender.tick();
+  assert.deepEqual([seen.length, seen[1].body, incidents()[0].delivery.state], [2, seen[0].body, 'delivered']);
+  // Once accepted, later pauses and failures never send it again.
+  edit(id, { status: 'paused' });
+  edit(id, { status: 'active' });
+  await advance(0);
+  await later(10);
+  assert.equal(seen.length, 2);
+  store.fail = '';
+  await advance(1500);
+  await sender.tick();
+  assert.equal(seen.length, 2, 'recovery sends nothing');
+
+  // A dropped notice is not carried to a new destination, and recovery does not revive one.
+  receiver.status = 500;
+  store.fail = 'blocked';
+  for (let i = 0; i < 3; i++) await advance(300);
+  await sender.tick();
+  edit(id, { status: 'paused' });
+  configure(core, KEY, 'https://hooks.example.com/other');
+  edit(id, { status: 'active' });
+  await advance(0);
+  await sender.tick();
+  assert.equal(seen.length, 3);
+});
+
+test('a notice accepted while its watch was being paused is not sent again', async (t) => {
+  const { core, store, advance, active, edit, incidents } = notified(t);
+  const id = await active({ interval_minutes: 60 });
+  store.fail = 'blocked';
+  for (let i = 0; i < 3; i++) await advance(300);
+  let calls = 0;
+  const sender = new Sender(core, KEY, async () => {
+    calls++;
+    edit(id, { status: 'paused' });
+    return 200;
+  });
+  await sender.tick();
+  assert.equal(incidents()[0].delivery.state, 'delivered');
+  edit(id, { status: 'active' });
+  await advance(0);
+  await sender.tick();
+  assert.equal(calls, 1);
+});
+
+test('the pinned address is private, however it is written', async () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.31.0.9', '192.168.1.5', '100.100.1.1', '::1', 'fd12::1', '::ffff:10.0.0.1', '::ffff:c0a8:105']) assert.equal(privateAddress(ip), true, ip);
+  for (const ip of ['8.8.8.8', '::ffff:8.8.8.8', '::ffff:808:808', '2606:4700::1111', '169.254.169.254', '::ffff:a9fe:a9fe', 'fe80::1', '100.100.100.200', 'fd00:ec2::254', 'fd20:ce::254', '0.0.0.0', '::', 'hooks.example.com']) {
+    assert.equal(privateAddress(ip), false, ip);
+  }
+  for (const url of ['http://8.8.8.8/in', 'http://[::ffff:8.8.8.8]/in', 'http://169.254.169.254/latest', 'https://8.8.8.8/in']) {
+    assert.throws(() => checkDestination(url, url), { code: 'invalid_input' }, url);
+    process.env.FITTING_ROOM_WEBHOOK_PRIVATE_URL = url;
+    try {
+      await assert.rejects(post(url, {}, '{}'), url);
+    } finally {
+      delete process.env.FITTING_ROOM_WEBHOOK_PRIVATE_URL;
+    }
+  }
 });
 
 test('a new destination hears nothing old, and off means off', async (t) => {

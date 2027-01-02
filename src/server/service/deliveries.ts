@@ -33,6 +33,22 @@ export function releaseDeliveries(core: Core, watch: string): void {
   );
 }
 
+/**
+ * A pause drops the notice about trouble that was never delivered. If a check
+ * fails again afterwards, the same notice goes back to the same destination.
+ */
+export function restoreDeliveries(core: Core, watch: string): void {
+  const hook = core.meta<{ generation: number }>('webhook');
+  if (!hook) return;
+  const now = core.now();
+  core.run(
+    `UPDATE svc_deliveries SET state='pending', last_error=NULL, next_at=?, deadline=?, updated_at=?
+     WHERE state='cancelled' AND last_error='watch_paused' AND generation=?
+     AND event_id IN (SELECT id FROM svc_events WHERE watch_id=? AND type='watch.degraded' AND ended_at IS NULL)`,
+    now, now + DAY, now, hook.generation, watch,
+  );
+}
+
 export function deliveryOf(core: Core, event: string): Row {
   const d = core.get('SELECT * FROM svc_deliveries WHERE event_id=?', event);
   if (!d) return { state: 'none' };
