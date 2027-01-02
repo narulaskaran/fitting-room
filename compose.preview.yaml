@@ -2,6 +2,8 @@
 #   docker compose -f compose.yaml -f compose.preview.yaml up -d --build
 services:
   fitting-room:
+    # Chromium leaves helper processes behind for an init process to collect.
+    init: true
     build:
       context: .
       args:

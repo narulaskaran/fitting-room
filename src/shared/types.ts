@@ -230,6 +230,7 @@ export interface BodyShape {
 }
 
 export interface SavedShape {
+  likeness?: import('./likeness.js').Likeness;
   shape: BodyShape;
   source: 'manual' | 'measurements' | 'fit checks';
   at: number;

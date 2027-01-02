@@ -52,6 +52,7 @@ const CLIENT_MODULES = [
   'dom.js',
   'fit.js',
   'fitcheck.js',
+  'landmarks.js',
   'looks.js',
   'modals.js',
   'photos.js',
@@ -64,7 +65,7 @@ const CLIENT_MODULES = [
   'weight.js',
 ] as const;
 
-const SHARED_MODULES = ['html.js', 'money.js', 'options.js', 'sizing.js', 'types.js', 'weight.js'] as const;
+const SHARED_MODULES = ['html.js', 'likeness.js', 'money.js', 'options.js', 'sizing.js', 'types.js', 'weight.js'] as const;
 
 const THREE_JSM_MODULES = [
   'loaders/GLTFLoader.js',

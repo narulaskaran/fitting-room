@@ -1,12 +1,14 @@
 // The owner's review of a setup draft: compare it on the model, then save or discard it.
 // A panel beside the model rather than a dialog, so the model can still be turned.
 import { escapeHtml, formatNumber } from '../shared/html.js';
+import { faceControls, type Likeness, LIMIT } from '../shared/likeness.js';
 import { bodyFields, cleanShape } from '../shared/sizing.js';
 import type { BodyFieldKey, BodyShape } from '../shared/types.js';
 import { byId, toast } from './dom.js';
+import { landmarksHtml, wireLandmarks } from './landmarks.js';
 import { savedShape } from './storage.js';
 import { api, messageOf, newKey } from './studio-api.js';
-import { ready, reshape } from './viewer.js';
+import { ready, reshape, setLikeness } from './viewer.js';
 
 interface Observation { value: number; unit: string; source: string; date?: string; uncertainty?: number }
 interface Progress {
@@ -21,6 +23,7 @@ interface Progress {
     adjustments: Partial<BodyShape>;
     weight?: { value: number; unit: string };
     preference?: string;
+    likeness?: Likeness;
     template: 'current' | 'mannequin';
     shape?: BodyShape;
   };
@@ -35,6 +38,10 @@ interface Status {
 
 const onMannequin = (): boolean => new URLSearchParams(location.search).get('preview') === 'mannequin';
 const current = (): BodyShape => cleanShape(savedShape()?.shape);
+function preview(shape: BodyShape, likeness: Likeness | undefined): void {
+  setLikeness(likeness);
+  reshape(shape);
+}
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function panel(): HTMLElement {
@@ -51,7 +58,7 @@ function panel(): HTMLElement {
 function close(): void {
   clearTimeout(timer);
   document.getElementById('setup')?.remove();
-  reshape(current());
+  preview(current(), savedShape()?.likeness);
   history.replaceState(null, '', onMannequin() ? '/' : location.pathname);
   if (onMannequin()) location.reload();
 }
@@ -73,6 +80,7 @@ function facts({ proposal }: Progress, status: Status): string {
     list('You told it', entered) +
     list('Estimates, for the preview only', measured(true)) +
     list('Visual adjustments, never saved as measurements', visual) +
+    list('Likeness, relative to the mannequin', Object.entries(proposal.likeness ?? {}).map(([key, v]) => `${key.replace(/([A-Z])/g, ' $1').toLowerCase()} ${v! >= 0 ? '+' : ''}${Math.round(v! * 100)}%`)) +
     (status.missing.length ? `<p class="muted">Not given: ${escapeHtml(status.missing.map((k) => bodyFields[k].toLowerCase()).join(', '))}.</p>` : '')
   );
 }
@@ -132,6 +140,9 @@ function show(status: Status, draft: Progress | null): void {
         ${sizing && !draft.stale ? '<button id="setupsizing">Save sizing only</button>' : ''}
         <button id="setupdiscard">Discard</button>
       </div>
+      ${built ? landmarksHtml : ''}
+      ${status.custom_portrait && status.template !== 'mannequin' && proposal.template !== 'mannequin' ? '<p class="muted">Neck and face detail shows only on the adjustable mannequin. <button id="setupmannequin" class="link">Use the mannequin for this draft</button></p>' : ''}
+      ${Object.keys(proposal.likeness ?? {}).some((k) => (faceControls as readonly string[]).includes(k)) && !draft.stale ? '<button id="setupnoface" class="link">Remove the face detail</button>' : ''}
       ${built && draft.renders ? '<button id="setupshare" class="link">Let my agent see this preview for ten minutes</button><p id="setupcode" role="status"></p>' : ''}
       ${restore}`;
 
@@ -154,22 +165,53 @@ function show(status: Status, draft: Progress | null): void {
       await post('discard');
       close();
     });
+    /** Changes the draft, then rebuilds it so the model shows the change. */
+    const change = async (changes: object) => {
+      const { revision } = await api<{ revision: number }>('PATCH', path, changes, { 'If-Match': `"${draft.revision}"`, 'Idempotency-Key': newKey() });
+      await api('POST', path + '/previews', {}, { 'If-Match': `"${revision}"`, 'Idempotency-Key': newKey() });
+      await reviewSetup();
+    };
+    wire('setupmannequin', () => change({ template: 'mannequin' }));
+    wire('setupnoface', () => change({ likeness: Object.fromEntries(faceControls.map((k) => [k, null])) }));
+    if (box.querySelector('#photofit')) {
+      wireLandmarks(box, async (_pose, { silhouette, likeness, limited }) => {
+        // A photo replaces how the model looks, not what was measured.
+        const built = proposal.shape;
+        const adjustments: Partial<BodyShape> = {};
+        const kept: string[] = [];
+        for (const [key, ratio] of Object.entries(silhouette) as Array<[keyof BodyShape, number]>) {
+          if (key !== 'shoulders' && !status.missing.includes(key as BodyFieldKey)) {
+            kept.push(key);
+            continue;
+          }
+          const base = built ? built[key] - (proposal.adjustments[key] ?? 0) : current()[key];
+          adjustments[key] = Math.round(Math.max(-LIMIT, Math.min(LIMIT, 1 + ratio - base)) * 1000) / 1000;
+        }
+        if (kept.length) toast(`Your measured ${kept.join(' and ')} stays in charge.`);
+        if (limited.length) toast(`The mannequin cannot fully match your ${limited.join(', ')}.`);
+        await change({ likeness, ...(Object.keys(adjustments).length ? { adjustments } : {}) });
+      });
+    }
     wire('setupshare', async () => {
       if (!confirm('Your agent will see the mannequin in this shape, and its model provider may receive those images. Allow it for ten minutes?')) return void reviewSetup();
-      const { token } = await api<{ token: string }>('POST', '/setup/share', { id: draft.id, revision: draft.revision });
+      const face = Object.keys(proposal.likeness ?? {}).some((k) => (faceControls as readonly string[]).includes(k))
+        && confirm('Also show it your face detail? That can make the images recognisable. Choose Cancel to share a plain head.');
+      const { token } = await api<{ token: string }>('POST', '/setup/share', { id: draft.id, revision: draft.revision, face });
       byId('setupcode').textContent = 'Give your agent this code: ' + token;
     });
     const compare = box.querySelectorAll<HTMLButtonElement>('[data-shape]');
     compare.forEach((button) => {
       button.onclick = () => {
-        reshape(button.dataset.shape === 'proposed' ? cleanShape(proposal.shape) : current());
+        if (button.dataset.shape === 'proposed') preview(cleanShape(proposal.shape), proposal.likeness);
+        else preview(current(), savedShape()?.likeness);
         compare.forEach((b) => {
           b.classList.toggle('on', b === button);
           b.setAttribute('aria-pressed', String(b === button));
         });
       };
     });
-    reshape(built ? cleanShape(proposal.shape) : current());
+    if (built) preview(cleanShape(proposal.shape), proposal.likeness);
+    else preview(current(), savedShape()?.likeness);
     if (building) timer = setTimeout(() => void reviewSetup(), 1000);
   }
 

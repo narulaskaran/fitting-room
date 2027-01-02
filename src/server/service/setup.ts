@@ -1,8 +1,10 @@
 // Guided setup. An agent drafts measurements and adjustments to the shape; the
-// owner compares them in the studio and alone can save them. Nothing here reads
-// photos, and rendered views only ever show the generic mannequin.
+// owner compares them in the studio and alone can save them. No photo reaches the
+// server, and rendered views show the generic mannequin, with a plain head unless
+// the owner says otherwise.
 import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { controls, hasFace, LIMIT, type Likeness, withoutFace } from '../../shared/likeness.js';
 import { bodyFields, cleanShape, shapeFromBody } from '../../shared/sizing.js';
 import type { BodyFieldKey, BodyMeasurements, BodyShape, SavedShape, StoredRefs } from '../../shared/types.js';
 import { type Call, type Core, type Doc, newId, type Row } from './core.js';
@@ -12,7 +14,12 @@ import { object, optional, type Schema, ServiceError, text, whole } from './sche
 
 export const views = ['front', 'quarter', 'side', 'back'] as const;
 export type View = (typeof views)[number];
-export type Renderer = (shape: BodyShape) => Promise<Record<View, string>>;
+export type Renderer = (shape: BodyShape, likeness?: Likeness) => Promise<Record<View, string>>;
+/** A plain head always, and face detail apart, which needs its own permission. */
+interface Rendered {
+  plain: Record<View, string>;
+  face?: Record<View, string>;
+}
 
 const SHARE_MINUTES = 10;
 type Template = 'current' | 'mannequin';
@@ -30,6 +37,7 @@ export interface Draft {
   status: 'draft' | 'pending' | 'building' | 'ready' | 'failed' | 'applied' | 'discarded';
   measurements: Record<string, Observation>;
   adjustments: Partial<BodyShape>;
+  likeness?: Likeness;
   weight?: { value: number; unit: 'lb' | 'kg' };
   preference?: StoredRefs['pref'];
   template: Template;
@@ -48,8 +56,8 @@ interface Look {
 /** This process's avatar and renderer. Views and sharing codes are never written down. */
 let portrait: string | undefined;
 let renderer: Renderer | undefined;
-const images = new Map<string, Record<View, string>>();
-const grants = new Map<string, { token: string; revision: number; until: number }>();
+const images = new Map<string, Rendered>();
+const grants = new Map<string, { token: string; revision: number; until: number; face: boolean }>();
 const forget = (id: string): void => {
   images.delete(id);
   grants.delete(id);
@@ -140,10 +148,14 @@ const observation = object(
   },
   ['value', 'unit', 'source'],
 );
-const adjustment = optional(number(-0.15, 0.15));
+const adjustment = optional(number(-LIMIT, LIMIT));
 const fields: Record<string, Schema> = {
   measurements: object(Object.fromEntries(Object.keys(bodyFields).map((k) => [k, optional(observation)])), [], 'Only what changes. null removes a value from the draft.'),
   adjustments: object({ height: adjustment, shoulders: adjustment, chest: adjustment, waist: adjustment, hip: adjustment }, [], 'Visual only, added to the shape. 0.05 is 5% larger. null removes one.'),
+  likeness: object(
+    Object.fromEntries(controls.map((k) => [k, adjustment])), [],
+    'Visual only, relative to the mannequin: neck, shoulder slope, upper back, head and face. 0 is neutral. null removes one.',
+  ),
   weight: optional(object({ value: number(20, 900), unit: { ...text('Unit'), enum: ['lb', 'kg'] } }, ['value', 'unit'])),
   preference: { ...text('Preferred room'), enum: ['regular', 'relaxed', 'fitted'] },
   template: { ...text('current keeps the avatar in use. mannequin switches to the adjustable mannequin.'), enum: ['current', 'mannequin'] },
@@ -162,14 +174,14 @@ function merge<T extends Row>(current: T, changes: Row | undefined): T {
 
 const statusOp: Operation = {
   name: 'get_setup_status', method: 'GET', path: '/setup', title: 'Setup status', description: 'Any open draft, what is still missing and what this studio can do. No stored values.',
-  input: object({}), returns: ['draft', 'missing', 'units', 'bounds', 'template', 'renders', 'custom_portrait', 'restorable'],
+  input: object({}), returns: ['draft', 'missing', 'units', 'bounds', 'likeness_bounds', 'template', 'renders', 'custom_portrait', 'restorable'],
   run: (core) => {
     const draft = open(core);
     const refs = setting<StoredRefs>(core, 'measurements');
     return {
       draft: draft ? progress(draft) : null,
       missing: Object.entries(bodyFields).filter(([k, label]) => !refs?.body?.[label] && !draft?.data.measurements[k]).map(([k]) => k),
-      units: ['in', 'cm'], bounds: fields.adjustments.properties, template: look(core).template, renders: Boolean(renderer), custom_portrait: Boolean(portrait), restorable: restorable(core),
+      units: ['in', 'cm'], bounds: fields.adjustments.properties, likeness_bounds: fields.likeness.properties, template: look(core).template, renders: Boolean(renderer), custom_portrait: Boolean(portrait), restorable: restorable(core),
     };
   },
 };
@@ -201,7 +213,7 @@ const renderOp: Operation = {
     }
     const rendered = images.get(draft.id);
     if (args.revision !== draft.revision || !rendered || draft.data.base !== version(core)) refuse('Build this draft again before viewing it');
-    return { revision: draft.revision, view: args.view, image: rendered![args.view as View] };
+    return { revision: draft.revision, view: args.view, image: (grant!.face ? rendered!.face! : rendered!.plain)[args.view as View] };
   },
 };
 
@@ -211,7 +223,7 @@ function change(core: Core, name: string, call: Call, args: Row): Row {
     const starting = name === 'start_setup';
     if (starting && open(core)) refuse('A draft is already open. Resume or discard it');
     const draft = starting
-      ? core.create<Draft>('draft', newId('draft'), { status: 'draft', measurements: {}, adjustments: {}, template: 'current', base: version(core) })
+      ? core.create<Draft>('draft', newId('draft'), { status: 'draft', measurements: {}, adjustments: {}, likeness: look(core).shape?.likeness ?? {}, template: 'current', base: version(core) })
       : core.require<Draft>('draft', draftId!);
     const data = draft.data;
     if (!starting) core.expect(call, draft);
@@ -224,6 +236,7 @@ function change(core: Core, name: string, call: Call, args: Row): Row {
       );
       data.measurements = merge(data.measurements, measured);
       data.adjustments = merge(data.adjustments as Row, changes.adjustments as Row);
+      data.likeness = merge((data.likeness ?? {}) as Row, changes.likeness as Row);
       if (changes.weight !== undefined) data.weight = (changes.weight as Draft['weight']) ?? undefined;
       if (changes.preference) data.preference = changes.preference as Draft['preference'];
       if (changes.template) data.template = changes.template as Template;
@@ -242,6 +255,7 @@ function change(core: Core, name: string, call: Call, args: Row): Row {
       data.status = 'discarded';
       data.measurements = {};
       data.adjustments = {};
+      delete data.likeness;
       delete data.weight;
       delete data.shape;
     } else {
@@ -250,7 +264,7 @@ function change(core: Core, name: string, call: Call, args: Row): Row {
       if (selection !== 'sizing') {
         if (data.status !== 'ready') refuse('Build the preview before saving the avatar');
         core.setMeta('previousLook', look(core));
-        saveSetting(core, 'bodyShape', { shape: data.shape!, source: 'manual', at: core.now() } satisfies SavedShape);
+        saveSetting(core, 'bodyShape', { shape: data.shape!, likeness: data.likeness, source: 'manual', at: core.now() } satisfies SavedShape);
         if (data.template === 'mannequin') core.setMeta('avatarTemplate', 'mannequin');
       }
       if (selection !== 'avatar') {
@@ -285,11 +299,12 @@ export const setupOps: Operation[] = [
 // ---------- The owner's page only ----------
 
 /** A code that lets an agent see this revision's views for a few minutes. */
-export function share(core: Core, draftId: string, revision: number): string {
+export function share(core: Core, draftId: string, revision: number, face = false): string {
   const draft = core.require<Draft>('draft', draftId);
-  if (draft.revision !== revision || draft.data.status !== 'ready' || !images.has(draftId)) refuse('Review the latest preview first');
+  const rendered = images.get(draftId);
+  if (draft.revision !== revision || draft.data.status !== 'ready' || !rendered || (face && !rendered.face)) refuse('Review the latest preview first');
   const token = randomBytes(24).toString('hex');
-  grants.set(draftId, { token, revision, until: core.now() + SHARE_MINUTES * 60_000 });
+  grants.set(draftId, { token, revision, face, until: core.now() + SHARE_MINUTES * 60_000 });
   return token;
 }
 
@@ -326,7 +341,12 @@ export function startBuilder(core: Core): void {
     busy = true;
     draft.data.status = 'building';
     core.touch('draft', draft);
-    void renderer!(draft.data.shape)
+    const { shape, likeness } = draft.data;
+    const render = async (): Promise<Rendered> => ({
+      plain: await renderer!(shape!, withoutFace(likeness)),
+      ...(hasFace(likeness) ? { face: await renderer!(shape!, likeness) } : {}),
+    });
+    void render()
       .catch((error) => {
         console.error('Preview render failed:', (error as Error).message);
         return null;

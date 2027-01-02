@@ -7,7 +7,7 @@ import type { Call, Core, Row } from './core.js';
 import { API_VERSION, available, execute, guidance, type Operation, operations } from './operations.js';
 import { nativeFit } from './fit.js';
 import { restoreAvatar, share } from './setup.js';
-import { check, fromQuery, object, publish, type Schema, ServiceError, text, whole } from './schema.js';
+import { check, fromQuery, object, publish, type Schema, ServiceError, text, whole, flag } from './schema.js';
 import { limits, markSeen, readiness, studioAlerts } from './watches.js';
 
 const BODY_LIMIT = 256 * 1024;
@@ -78,9 +78,9 @@ function admitStudio(req: IncomingMessage): void {
   if (req.headers['x-studio'] !== '1' || !sameSite(req.headers)) throw new ServiceError(403, 'origin_rejected', 'Requests from other websites are not accepted');
 }
 /** What the studio's pages may run. A new command is not offered to them until it is added here. */
-const studioOperations = new Set(['search_items', 'get_item', 'create_item', 'update_item', 'list_watches', 'get_watch', 'create_watch', 'update_watch', 'check_watch', 'get_setup_status', 'get_setup_progress', 'build_avatar_preview', 'apply_setup', 'discard_setup']);
+const studioOperations = new Set(['search_items', 'get_item', 'create_item', 'update_item', 'list_watches', 'get_watch', 'create_watch', 'update_watch', 'check_watch', 'get_setup_status', 'update_setup', 'get_setup_progress', 'build_avatar_preview', 'apply_setup', 'discard_setup']);
 
-const shareBody: Schema = object({ id: text('Draft', 80, { minLength: 1 }), revision: whole('Revision', 1, Number.MAX_SAFE_INTEGER) }, ['id', 'revision']);
+const shareBody: Schema = object({ id: text('Draft', 80, { minLength: 1 }), revision: whole('Revision', 1, Number.MAX_SAFE_INTEGER), face: flag('Show face detail too') }, ['id', 'revision']);
 
 /** Only a first piece starts the list, and only together with it: a refused one leaves nothing behind. */
 function runStudio(core: Core, op: Operation, call: Call, args: unknown, older: () => string[]): Row {
@@ -189,8 +189,8 @@ export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResp
         restoreAvatar(core);
         return sendJson(res, 200, { ok: true });
       }
-      const { id: draft, revision: at } = check(body, shareBody, 'input') as { id: string; revision: number };
-      return sendJson(res, 200, { token: share(core, draft, at) });
+      const { id: draft, revision: at, face } = check(body, shareBody, 'input') as { id: string; revision: number; face?: boolean };
+      return sendJson(res, 200, { token: share(core, draft, at, face) });
     }
     const offered = studio ? routes.filter((r) => studioOperations.has(r.op.name)) : routes;
     const found = !studio && path === '/openapi.json' ? [] : offered.filter((r) => r.pattern.test(path));

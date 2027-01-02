@@ -103,9 +103,10 @@ Offer [guided setup](../../docs/agents.md#guided-setup) only when `features.setu
 2. Ask which kinds of clothing matter, how they like things to fit, and which measurements they know, with units. Explain how to take one at a time. Unknown is fine. Never work out a measurement from a size label, their weight or a photo.
 3. `start_setup` or `update_setup` with only what they told you. Mark a guess as `estimate` with an uncertainty. Keep the avatar in use unless they ask for the mannequin.
 4. `build_avatar_preview`, then `get_setup_progress`. Ask them to open `review_url`, compare and save. Only they can save; never send the studio's own requests for them.
-5. If `renders` is true and they agree that images may reach your model provider, ask for the sharing code from the studio and call `render_avatar` for the front, quarter, side and back. Change only `adjustments`, rebuild and compare the same views, three times at most. A plausible picture is not proof of fit.
+5. Likeness is optional and separate: ask about body fit and about facial likeness on their own. Best is for them to use **Fit from a photo** in the studio, where the photo stays in their browser; you then only see the controls' effect. Suggest a level front view in a fitted everyday outfit, a second outfit to tell drape from shape, and closer face and side views if they want likeness. If they instead send you a photo, say first that your model provider receives it, then set small `likeness` values. Never read a size or measurement from a photo. Keep earlier values when unsure.
+6. If `renders` is true and they agree that images may reach your model provider, ask for the sharing code from the studio and call `render_avatar` for the front, quarter, side and back. The head is plain unless they agree to show face detail too. Check the jaw, neck, collar and shoulders, change only `adjustments` and `likeness`, rebuild and compare the same views, three times at most. A plausible picture is not proof of fit.
 
-The studio's **Fit check** already reads photos of them wearing a garment to judge how it fits, if AI is set up. That is theirs to run. Building a 3D body or face from photos is a different thing and is not available, so do not ask for photos for it.
+The studio's **Fit check** reads photos of them wearing a garment to judge how it fits, if AI is set up. That is theirs to run. Nothing here reconstructs a body or face from photos: the model is the mannequin, adjusted approximately.
 
 ## Finish
 

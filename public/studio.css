@@ -1329,3 +1329,41 @@ dialog fieldset {
     border-radius: 14px 14px 0 0;
   }
 }
+#setup summary {
+  margin-top: 12px;
+  cursor: pointer;
+}
+#setup select,
+#setup input[type='file'] {
+  width: 100%;
+  box-sizing: border-box;
+}
+#setupmarks {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+#setupmarks[hidden] {
+  display: none;
+}
+#setup summary {
+  margin-top: 12px;
+  cursor: pointer;
+}
+#setup select,
+#setup input[type='file'] {
+  width: 100%;
+  box-sizing: border-box;
+}
+#setupmarks {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+#setupmarks[hidden] {
+  display: none;
+}

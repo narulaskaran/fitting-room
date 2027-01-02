@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { displace, type Likeness } from '../shared/likeness.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BodyShape, LookItem } from '../shared/types.js';
@@ -49,6 +50,12 @@ interface FigureMeta {
 let shape: BodyShape = { height: 1, shoulders: 1, chest: 1, waist: 1, hip: 1 };
 let baseShape = shape;
 let weightRatio = 1;
+let likeness: Likeness | undefined;
+/** Visual likeness for the mannequin only. A portrait of the owner's own is left as it is. */
+export function setLikeness(value?: Likeness): void {
+  likeness = value && Object.keys(value).length ? value : undefined;
+  reshape({});
+}
 let shapeKey = '';
 let figure: FigureMeta | null = null;
 
@@ -86,6 +93,10 @@ function warp(x: number, y: number, z: number, originY: number, out: T.Vector3):
   // GLB vertices are relative to a translated node, with the floor at world Y = 0.
   const worldY = y + originY;
   const f = widthAt(worldY / figure.height);
+  if (figure.demo && likeness && worldY > 1.1) {
+    const [dx, dy, dz] = displace(x, worldY, z, likeness);
+    return out.set((x + dx) * f, (worldY + dy) * shape.height - originY, figure.z + (z + dz - figure.z) * f);
+  }
   return out.set(x * f, worldY * shape.height - originY, figure.z + (z - figure.z) * f);
 }
 
@@ -301,7 +312,8 @@ function studio() {
       if (o.morphTargetInfluences) {
         o.morphTargetInfluences[0] = T.MathUtils.clamp((weightRatio - 1) * 4, -1, 1);
       }
-      const rigidHead = /^(Portrait|Ear|Mannequin)/.test(name);
+      // Likeness reshapes the mannequin's head, which otherwise only grows with height.
+      const rigidHead = /^(Portrait|Ear|Mannequin)/.test(name) && !(likeness && figure?.demo);
       const state = rigidHead ? shape.height : shapeKey;
       if (!positions && o.userData.shapeState !== state) {
         o.userData.shapeState = state;
@@ -315,7 +327,8 @@ function studio() {
           attr.setXYZ(j / 3, point.x, point.y, point.z);
         }
         attr.needsUpdate = true;
-        if (!rigidHead) o.geometry.computeVertexNormals();
+        if (!rigidHead || o.userData.reshaped) o.geometry.computeVertexNormals();
+        o.userData.reshaped = !rigidHead;
         o.geometry.computeBoundingSphere();
       }
       if (/^(Collar|Placket|Button)/.test(name)) o.visible = polo;
@@ -424,7 +437,7 @@ export function reshape(next: Partial<BodyShape>): void {
   baseShape = { ...baseShape, ...next };
   shape = previewShape(baseShape, 1, weightRatio);
   bands = widthBands();
-  shapeKey = Object.values(shape).join('/');
+  shapeKey = Object.values(shape).join('/') + JSON.stringify(likeness ?? null);
   if (looks) show(looks[0], looks[1]);
 }
 
@@ -550,9 +563,10 @@ export const ready = Promise.all(
   });
 
 /** One fixed pose, outfit, camera and scale, so revisions can be compared. Used by the preview renderer. */
-export async function previewPng(next: BodyShape, angle: number): Promise<string> {
+export async function previewPng(next: BodyShape, angle: number, detail?: Likeness): Promise<string> {
   await ready;
   if (!figure?.demo) throw new Error('The generic mannequin is missing');
+  setLikeness(detail);
   reshape(next);
   show([0, 5, 8].map((id, i) => ({ id, color: ['#78889c', '#424b58', '#cccac3'][i], pattern: 'Solid', cut: 1, length: 0, size: ['M', '32×32', '10'][i] })));
   frame();

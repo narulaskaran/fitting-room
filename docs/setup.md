@@ -20,6 +20,6 @@ An agent without a terminal on that computer can still help: it tells you which 
 
 Agents can note a piece's options and a size hint. Your measurements and fit history are yours to enter under **My fit**.
 
-If you [move sizing into the studio](agents.md#move-sizing-into-the-studio), your agent can also help with [guided setup](agents.md#guided-setup): you tell it your measurements, and you compare and approve the model's new shape in the studio. **Fit check** can already judge a garment from photos of you wearing it; building a 3D body or face from photos isn't available yet.
+If you [move sizing into the studio](agents.md#move-sizing-into-the-studio), your agent can also help with [guided setup](agents.md#guided-setup): you tell it your measurements, and you compare and approve the model's new shape in the studio. You can also [fit the model from a photo](agents.md#fit-from-a-photo) by marking points on it; the photo stays in your browser. This shapes the mannequin approximately and does not reconstruct your body or face. **Fit check** can judge a garment from photos of you wearing it.
 
 Whatever your agent reads is sent to its model provider. It should ask before reading your records or photos.
