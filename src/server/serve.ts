@@ -10,9 +10,9 @@ import { type AiProductReading, ask, backend, describe, fitCheck } from './agent
 import { createNotes, fitContext, mergeProfile, notesLabel } from './notes.js';
 import { extract, FetchError, readProduct, safeGet } from './product.js';
 import { sameSite } from './origin.js';
-import { listStarted } from './service/access.js';
+import { listStarted, olderRecords } from './service/access.js';
 import { Core } from './service/core.js';
-import { apiRoute, mcpRoute } from './service/http.js';
+import { apiRoute, mcpRoute, studioStart } from './service/http.js';
 import { wishes } from './service/items.js';
 import { InvalidRecord, openStore } from './store.js';
 
@@ -43,12 +43,13 @@ const CLIENT_MODULES = [
   'looks.js',
   'modals.js',
   'photos.js',
+  'shared-list.js',
   'storage.js',
   'viewer.js',
   'weight.js',
 ] as const;
 
-const SHARED_MODULES = ['html.js', 'sizing.js', 'types.js', 'weight.js'] as const;
+const SHARED_MODULES = ['html.js', 'options.js', 'sizing.js', 'types.js', 'weight.js'] as const;
 
 const THREE_JSM_MODULES = [
   'loaders/GLTFLoader.js',
@@ -126,6 +127,12 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
 
   if (list && (path === '/mcp' || path.startsWith('/api/v1/'))) {
     void (path === '/mcp' ? mcpRoute : apiRoute)(list, req, res);
+    return;
+  }
+
+  if (list && store && path.startsWith('/api/studio/')) {
+    if (path === '/api/studio/list') studioStart(list, req, res, () => olderRecords(personal, store.db, process.env.FITTING_ROOM_NOTES_DIR || undefined));
+    else void apiRoute(list, req, res, () => olderRecords(personal, store.db, process.env.FITTING_ROOM_NOTES_DIR || undefined));
     return;
   }
 

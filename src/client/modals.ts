@@ -22,9 +22,11 @@ import {
   optionsHtml,
   popup,
   proxyUrl,
+  staying,
   thumb,
   toast,
 } from './dom.js';
+import { add, tabs, wireTabs } from './shared-list.js';
 import { labels } from './fit.js';
 import { removeSaved, savedShape, saveTryon, shelf } from './storage.js';
 export { openSaveLook, openSavedLooks } from './looks.js';
@@ -52,6 +54,8 @@ export interface ModalContext {
   openFitCheck(): Promise<void>;
   fetchProduct(url: string, text?: string): Promise<void>;
   importPhoto(file?: Blob | null, product?: StoredProduct | null): void;
+  /** True when the studio keeps records on the server. */
+  hasList(): boolean;
 }
 
 const notesLabel = (profile: ProfileData): string => profile.notesLabel || 'your notes';
@@ -329,19 +333,27 @@ export function openMeasurements(ctx: ModalContext, after?: () => void): void {
 }
 
 export async function openShortlist(ctx: ModalContext): Promise<void> {
-  // Wanted items can change elsewhere, so read them again each time.
-  const latest = (await fetch('/profile', { headers: { 'X-Studio': '1' } })
-    .then((r) => (r.status === 200 ? r.json() : null))
-    .catch(() => null)) as ProfileData | null;
-  if (latest?.wishlistFromList) Object.assign(ctx.profile, { wishlist: latest.wishlist, wishlistFromList: true });
-  const wishlist = (ctx.profile.wishlist || []).filter(
+  const stay = staying();
+  // The demo has no shared list. With one, its wanted pieces replace the wishlist read from files.
+  const state = ctx.hasList()
+    ? await fetch('/api/studio/list', { headers: { 'X-Studio': '1' } })
+        .then((r) => (r.ok ? (r.json() as Promise<{ started: boolean }>) : null))
+        .catch(() => null)
+    : null;
+  // Without an answer, the wishlist from files could be out of date, so it is not shown.
+  const unknown = ctx.hasList() && !state;
+  const wishlist = (state?.started || unknown ? [] : ctx.profile.wishlist || []).filter(
     (w) => w.name?.trim() || /^https?:\/\//i.test(w.url),
   );
   const list = (await shelf('getAll', undefined, 'products')).sort((a, b) => b.updatedAt - a.updatedAt);
   const checks = ctx.getChecks();
+  if (!stay()) return;
 
+  const listContext = { fetchProduct: ctx.fetchProduct, showChecked: () => void openShortlist(ctx) };
   popup(
     'Considering',
+    (ctx.hasList() ? tabs('checked') : '') +
+    (unknown ? '<p class="warn" role="alert">Your list could not be checked, so wanted pieces are not shown. <button class="link" id="retrywishes">Try again</button></p>' : '') +
     (list.length
       ? `<p>Pieces you have checked. Size suggestions update as your measurements and fit checks change.</p>` +
         list
@@ -351,14 +363,14 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
             return `<div class="row">${src ? `<img class="itempic" src="${src}" alt="">` : thumb(p.shape ?? 2)}<div class="grow"><strong>${escapeHtml(p.name || 'Product')}</strong>
             <small>${escapeHtml([p.brand, formatPrice(p), hostOf(p.url)].filter((x, j, a) => x && a.indexOf(x) === j).join(' · '))}</small>
             <small>${r.size ? `Your size <b>${escapeHtml(r.size)}</b> · ${CONF_TEXT[r.confidence].toLowerCase()}` : r.missing.length ? 'Add measurements for a size' : 'No size chart found'}</small>
-            <div class="links"><button class="link" data-try="${i}">Try on</button><a class="link" href="${escapeHtml(p.url)}" target="_blank" rel="noreferrer">Listing ↗</a><button class="link" data-refetch="${i}">Refresh</button></div></div>
+            <div class="links"><button class="link" data-try="${i}">Try on</button><a class="link" href="${escapeHtml(p.url)}" target="_blank" rel="noreferrer">Listing ↗</a><button class="link" data-refetch="${i}">Refresh</button>${ctx.hasList() ? `<button class="link" data-keep="${i}">Save to list</button>` : ''}</div></div>
             <button class="circle" title="Remove" data-drop="${i}">${icon('close')}</button></div>`;
           })
           .join('')
       : '<p>Paste a product link in the sidebar, or anywhere on this page, to check a piece before you buy it.</p>') +
       (wishlist.length
-        ? '<h3>' +
-          escapeHtml(ctx.profile.wishlistFromList ? 'Wanted' : 'Wishlist from ' + notesLabel(ctx.profile)) +
+        ? '<h3>Wishlist from ' +
+          escapeHtml(notesLabel(ctx.profile)) +
           '</h3>' +
           wishlist
             .map((w, i) => {
@@ -375,6 +387,15 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
         : ''),
   );
 
+  wireTabs(listContext);
+  const retry = maybeById('retrywishes');
+  if (retry) retry.onclick = () => void openShortlist(ctx);
+  modalBody()
+    .querySelectorAll<HTMLButtonElement>('[data-keep]')
+    .forEach((b) => {
+      const p = list[Number(b.dataset.keep)];
+      b.onclick = () => void add(listContext, { name: (p.name || 'Product').slice(0, 200), brand: p.brand?.slice(0, 200) || null, url: p.url });
+    });
   const showWishesBtn = maybeById<HTMLButtonElement>('showWishes');
   if (showWishesBtn) {
     showWishesBtn.onclick = () => {

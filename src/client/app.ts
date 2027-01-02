@@ -294,6 +294,7 @@ const ctx: ModalContext & Parameters<typeof importPhoto>[0] & Parameters<typeof 
   openFitCheck: () => openFitCheck(ctx),
   fetchProduct,
   importPhoto: (file, product) => importPhoto(ctx, file, product),
+  hasList: () => Boolean(status?.store),
 };
 
 // Size guidance for an item fetched from a store listing.

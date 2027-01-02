@@ -1,4 +1,6 @@
 // One small JSON Schema dialect that every command is validated against.
+import { fold } from '../../shared/options.js';
+
 export interface Schema {
   type: 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array';
   description?: string;
@@ -31,13 +33,7 @@ export class ServiceError extends Error {
   }
 }
 
-/** Text as people compare it: case, width and spacing do not matter. */
-export const fold = (value: unknown): string =>
-  String(value ?? '')
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
+export { fold };
 
 const invalid = (field: string, message: string): never => {
   throw new ServiceError(400, 'invalid_input', `${field || 'input'}: ${message}`, { field });

@@ -100,6 +100,8 @@ export class Core {
       return result;
     } catch (error) {
       this.db.exec('ROLLBACK');
+      // The tables themselves may have just been undone, so look for them again.
+      this.installed = false;
       throw error;
     } finally {
       this.depth--;

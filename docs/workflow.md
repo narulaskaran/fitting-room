@@ -6,6 +6,12 @@ Paste a product link into **Thinking of buying something?**, or paste or drop a 
 
 **Your size** shows the suggestion, confidence and rationale. It prioritizes the store's body chart, then garment measurements against your measurements and preferred room, then waist or shoe-size conventions, brand fit history, and finally typical menswear ranges (marked as a rough estimate). If a store blocks automated readers, use pasted chart text or a screenshot through **Try a photo**. Checked products appear in **Considering** with a live suggestion, link and refresh.
 
+## Your list
+
+With a data directory, **Considering → My list** keeps pieces you want, own or like, apart from the pages you checked. **Save to list** on a checked page or **Add by name** opens an editor; nothing is ticked for you, and saving never opens the link. The first piece you save starts the list. Search and filter by Wanted, Owned and Liked, and archive what you no longer want to see. If someone else changed a piece while you were editing it, your edits are kept and you are asked to save again.
+
+If the studio already has clothing records, [review them](agents.md#bring-in-older-records) before starting a list. The demo has no list.
+
 ## Fit checks
 
 **Fit check** (sidebar footer or My fit → My measurements) takes up to four photos, the size worn and fit feedback. Analysis compares visible cues with garment measurements and earlier fit checks, then returns per-area fit, body measurement estimates with ranges, size advice and refined preview proportions.
@@ -26,4 +32,4 @@ The model uses approximate proportions. Cut, size and garment dimensions make bo
 
 Optional Markdown or text notes can be kept in `notes/` in the private data directory, or supplied through `FITTING_ROOM_NOTES_DIR`. Set `FITTING_ROOM_NOTES_LABEL` to name the source (default “your notes”) or `FITTING_ROOM_NOTES=0` to disable it. Without a data directory, notes are skipped.
 
-Fitting Room does not fetch notes itself. At startup, **My fit → Re-read notes**, or `POST /api/notes` with `X-Studio: 1`, the server hashes files and, when changed, asks the configured model to distill a structured profile. The private data directory stores the last successful profile, which remains available if the model is unreachable. Product reads can apply explicit brand rules when measurement evidence is weak; unconfirmed purchases are excluded from sizing. Fit checks receive relevant notes and brand history. The Considering panel lists wishlist links; **Add** reads a selected link and **Find it** searches for one. Wishlist links are never fetched automatically.
+Fitting Room does not fetch notes itself. At startup, **My fit → Re-read notes**, or `POST /api/notes` with `X-Studio: 1`, the server hashes files and, when changed, asks the configured model to distill a structured profile. The private data directory stores the last successful profile, which remains available if the model is unreachable. Product reads can apply explicit brand rules when measurement evidence is weak; unconfirmed purchases are excluded from sizing. Fit checks receive relevant notes and brand history. Until you start your own list, the Considering panel lists wishlist links; **Add** reads a selected link and **Find it** searches for one. Wishlist links are never fetched automatically.

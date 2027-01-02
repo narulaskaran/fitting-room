@@ -20,23 +20,22 @@ export function olderRecords(dir: string, db: DatabaseSync, notesDir = join(dir,
   return found;
 }
 
-/** Turning access on starts an empty list the first time. Turning it off keeps every record. */
-export function setAgents(core: Core, on: boolean, older: () => string[]): void {
-  if (!on) {
-    if (listStarted(core)) core.setMeta('agents', false);
-    return;
-  }
-  if (!listStarted(core)) {
+/** Starts an empty list, unless older records would be left behind. Agents stay shut out. */
+export function startList(core: Core, older: () => string[]): void {
+  // Checked and started under one write lock, so nothing can appear in between.
+  core.transaction(() => {
+    if (listStarted(core)) return;
     const found = older();
     if (found.length) {
       throw new ServiceError(409, 'review_first', `This studio already has clothing records (${found.join(', ')}). Review them first with list-review.js plan. Nothing was changed.`);
     }
-  }
-  core.transaction(() => {
-    if (!listStarted(core)) {
-      core.install();
-      core.setMeta('cutover.list', { from: 'empty', at: core.iso() });
-    }
-    core.setMeta('agents', true);
+    core.install();
+    core.setMeta('cutover.list', { from: 'empty', at: core.iso() });
   });
+}
+
+/** Turning access on starts an empty list the first time. Turning it off keeps every record. */
+export function setAgents(core: Core, on: boolean, older: () => string[]): void {
+  if (on) startList(core, older);
+  if (listStarted(core)) core.setMeta('agents', on);
 }

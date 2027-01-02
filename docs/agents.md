@@ -1,6 +1,6 @@
 # Connect an agent
 
-Agents can keep a shared clothing list in your studio: what you want, own and like. They connect over MCP or plain HTTP. The studio page can't edit this list yet.
+Agents can keep a shared clothing list in your studio: what you want, own and like. They connect over MCP or plain HTTP. You can use the same list in the studio, under **Considering → My list**.
 
 ## Turn it on
 
@@ -15,6 +15,8 @@ Use `off` to stop and `status` to check. Both take effect at once, and turning a
 Without Docker, run the same `node` command from the checkout with `FITTING_ROOM_DATA` set to your data directory. The demo has no agent access.
 
 If your studio already has a `fit.json`, clothing notes, saved try-ons or saved fit checks, the command stops and changes nothing. [Review those records](#bring-in-older-records) first.
+
+Turning access off closes `/api/v1` and `/mcp`. It does not lock the list: the studio's own pages keep working, and any program on a trusted computer that can reach the studio could send what those pages send. The `X-Studio` header they use stops other websites. It is not a password.
 
 **There is no password.** Once access is on, any program that can reach the studio can read and change the whole list. Docker publishes the studio only to your own computer by default. Keep access off if you have [opened it to a network](deployment.md#networking) with people or devices you don't trust.
 
@@ -51,7 +53,7 @@ Without Docker, edit the file in the data directory and run `apply` with no `-`.
 
 `apply` stops if your records changed since `plan`. Otherwise it copies the database, `fit.json`, the notes reading and the note files (not links to files) to `backups/` in the data directory, then saves all decisions together. Applying the same decisions again changes nothing, and changed decisions are refused. Backups hold private data, so delete ones you don't need.
 
-From then on the studio's **Considering** view shows wanted items from the list instead of the wishlist in your files. You can run `plan` again later to decide what you deferred or to pick up new records.
+From then on **Considering** shows your list under **My list**, and no longer shows the wishlist from your files. You can run `plan` again later to decide what you deferred or to pick up new records.
 
 ## Connect
 

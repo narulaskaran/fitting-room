@@ -1193,3 +1193,42 @@ h3.gap {
     display: none;
   }
 }
+.tabs,
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.tabs [aria-pressed='true'] {
+  background: var(--soft);
+  border-color: var(--pine);
+}
+dialog .checks label.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+}
+dialog .checks input {
+  width: auto;
+}
+#sharedlist input[type='search'] {
+  width: 100%;
+}
+dialog fieldset {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.option {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.option textarea {
+  margin: 4px 0;
+}
