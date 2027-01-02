@@ -51,7 +51,7 @@ const hash = (value: unknown): string => createHash('sha256').update(JSON.string
 
 const present = (file: string) => lstatSync(file, { throwIfNoEntry: false });
 
-function readJson<T>(dir: string, name: string, valid: (data: any) => boolean): { text: string; data: T } | null {
+export function readJson<T>(dir: string, name: string, valid: (data: any) => boolean): { text: string; data: T } | null {
   const file = join(dir, name);
   const found = present(file);
   if (!found) return null;
@@ -68,14 +68,14 @@ function readJson<T>(dir: string, name: string, valid: (data: any) => boolean): 
   }
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+export const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const strings = (v: unknown, keys: string[]) => isObject(v) && keys.every((k) => typeof v[k] === 'string');
 const listOf = (v: unknown, each: (entry: unknown) => boolean) => Array.isArray(v) && v.every(each);
 const isWish = (v: unknown) => isObject(v) && ['name', 'brand', 'url', 'size_hint', 'note'].every((k) => v[k] === undefined || typeof v[k] === 'string');
-const isTuple = (v: unknown) => Array.isArray(v) && (v.length === 0 || (typeof v[0] === 'number' && v.length >= 5 && v.slice(1, 5).every((x) => typeof x === 'string')));
+export const isTuple = (v: unknown) => Array.isArray(v) && (v.length === 0 || (typeof v[0] === 'number' && v.length >= 5 && v.slice(1, 5).every((x) => typeof x === 'string')));
 
-const baseShape = (d: Record<string, unknown>) => listOf(d.items, isTuple) && (d.wishlist === undefined || listOf(d.wishlist, isWish));
-const notesShape = (d: Record<string, unknown>) => listOf(d.items, (i) => strings(i, ['brand', 'name', 'size', 'verdict'])) && listOf(d.wishlist, isWish);
+export const baseShape = (d: Record<string, unknown>) => listOf(d.items, isTuple) && (d.wishlist === undefined || listOf(d.wishlist, isWish));
+export const notesShape = (d: Record<string, unknown>) => listOf(d.items, (i) => strings(i, ['brand', 'name', 'size', 'verdict'])) && listOf(d.wishlist, isWish);
 
 const short = (value: unknown, max: number): string | null => String(value ?? '').trim().slice(0, max) || null;
 
@@ -267,7 +267,7 @@ export async function buildPlan(core: Core, store: StudioStore, where: Where): P
 }
 
 /** Copy the database and the clothing files, and nothing else. Links are left where they are. */
-function backup(core: Core, store: StudioStore, where: Where): string {
+export function backup(core: Core, store: StudioStore, where: Where): string {
   const name = core.iso().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 6);
   const target = join(where.dir, 'backups', name);
   mkdirSync(join(target, 'notes'), { recursive: true, mode: 0o700 });

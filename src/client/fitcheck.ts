@@ -24,7 +24,7 @@ import {
   readLines,
   toast,
 } from './dom.js';
-import { savedShape, saveTryon, shelf } from './storage.js';
+import { saveCheck, savedShape, shelf } from './storage.js';
 
 export interface FitCheckContext {
   profile: ProfileData;
@@ -82,9 +82,6 @@ function showFitResult(check: FitCheckRecord, ctx: FitCheckContext): void {
   );
 
   const save = async (reshapeToo: boolean) => {
-    await shelf('put', check, 'fitchecks');
-    ctx.setChecks(await shelf('getAll', undefined, 'fitchecks'));
-    if (reshapeToo) setShape(next, 'fit checks');
     // A fit check is also a try-on record for fit history.
     const record: FitHistoryRow = [
       check.item.id,
@@ -98,9 +95,10 @@ function showFitResult(check: FitCheckRecord, ctx: FitCheckContext): void {
       1,
       'Solid',
     ];
-    ctx.records.push(record);
-    saveTryon(ctx.records, ctx.records.length - 1);
+    await saveCheck(check, ctx.records, record);
     ctx.profile.items.push(record);
+    ctx.setChecks(await shelf('getAll', undefined, 'fitchecks'));
+    if (reshapeToo) setShape(next, 'fit checks');
     modal().close();
     ctx.render();
     toast(

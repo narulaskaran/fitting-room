@@ -91,7 +91,9 @@ Wanted, owned and liked are separate. Buying a wanted piece usually means `owned
 
 ## 5. Sizing and appearance
 
-You can record a piece's chosen options and a size hint. You cannot read or write their sizing profile: measurements, usual sizes, fit history or the avatar. For size suggestions, point them to **My fit** in the studio, where they enter what they know and skip the rest.
+You can record a piece's chosen options and a size hint. By default you cannot read or write their sizing profile, and you can never read measurements or the avatar. For size suggestions, point them to **My fit** in the studio, where they enter what they know and skip the rest.
+
+If `get_capabilities` reports `features.fit`, the owner has [moved sizing into the studio](../../docs/agents.md#move-sizing-into-the-studio). You can then use `get_sizing`, `suggest_size`, `search_fits` and `list_brand_rules`, and record or correct what they tell you. That move is theirs to review and approve: explain it if asked, and never run or approve it for them.
 
 The studio's **Fit check** already reads photos of them wearing a garment to judge how it fits, if AI is set up. That is theirs to run. Building a 3D body or face from photos is a different thing and is not available, so do not ask for photos for it.
 

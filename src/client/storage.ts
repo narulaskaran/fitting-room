@@ -75,12 +75,15 @@ async function browserShelf<T = unknown>(
   });
 }
 
+class Refused extends Error {}
+
 async function request<T = unknown>(path: string, method = 'GET', data?: unknown): Promise<T> {
   const response = await fetch('/api/store/' + path, {
     method,
     headers: { 'X-Studio': '1', 'Content-Type': 'application/json' },
     body: data !== undefined ? JSON.stringify(data) : undefined,
   });
+  if (response.status === 409) throw new Refused('Changed elsewhere');
   if (!response.ok) throw new Error('Storage unavailable');
   if (response.status !== 204) return response.json() as Promise<T>;
   return undefined as T;
@@ -141,8 +144,10 @@ export async function initialize(
   if (!server) return readLocal<FitHistoryRow[]>(LOCAL_TRYONS_KEY) || [];
   try {
     await migrate(base);
-  } catch {
-    onFailure('Browser import incomplete. Reload to retry.');
+  } catch (error) {
+    onFailure(error instanceof Refused
+      ? 'This browser holds older sizing records. Sizing has moved into the studio, so they were not imported.'
+      : 'Browser import incomplete. Reload to retry.');
   }
   const nextCache = {} as Record<AllCollections, Map<string, StoreRow>>;
   await Promise.all(
@@ -152,19 +157,68 @@ export async function initialize(
     }),
   );
   cache = nextCache;
+  confirmed.clear();
+  for (const [name, rows] of Object.entries(nextCache)) for (const row of rows.values()) confirmed.set(name + '/' + row.id, row.updated);
   tryonIds.length = 0;
   tryonIds.push(...cache.tryons.keys());
   return Array.from(cache.tryons.values(), (row) => row.data as FitHistoryRow);
 }
 
 let lastWrite = 0;
-async function put(name: AllCollections, id: string, data: unknown): Promise<void> {
-  if (!cache) return;
-  const updated = (lastWrite = Math.max(Date.now(), lastWrite + 1));
-  if (name === 'settings') cache.settings.set(id, { id, data: structuredClone(data), updated });
-  const row = await request<StoreRow>(name + '/' + encodeURIComponent(id), 'PUT', { data, updated });
-  if ((cache[name].get(id)?.updated ?? 0) <= row.updated) cache[name].set(id, row);
-  if (row.updated !== updated) throw new Error('Newer version saved elsewhere');
+/** What the server last confirmed for each record, which is what the next save replaces. */
+const confirmed = new Map<string, number>();
+const writes = new Map<string, Promise<void>>();
+
+const stamp = (after = 0): number => (lastWrite = Math.max(Date.now(), lastWrite + 1, after + 1));
+
+/** Saves of one record go one at a time, so each names the version before it. */
+function inTurn(key: string, save: () => Promise<void>): Promise<void> {
+  const job = (writes.get(key) ?? Promise.resolve()).catch(() => {}).then(save);
+  writes.set(key, job);
+  return job.finally(() => {
+    if (writes.get(key) === job) writes.delete(key);
+  });
+}
+
+function keep(name: AllCollections, id: string, row: StoreRow): void {
+  confirmed.set(name + '/' + id, row.updated);
+  if ((cache![name].get(id)?.updated ?? 0) <= row.updated) cache![name].set(id, row);
+}
+
+function put(name: AllCollections, id: string, data: unknown): Promise<void> {
+  if (!cache) return Promise.resolve();
+  const key = name + '/' + id;
+  const value = structuredClone(data);
+  const wanted = stamp(confirmed.get(key));
+  // Read back right away, before the server has answered.
+  if (name === 'settings') cache.settings.set(id, { id, data: value, updated: wanted });
+  return inTurn(key, async () => {
+    const expected = confirmed.get(key) ?? 0;
+    const updated = wanted > expected ? wanted : stamp(expected);
+    const row = await request<StoreRow>(name + '/' + encodeURIComponent(id), 'PUT', { data: value, updated, expected });
+    keep(name, id, row);
+    if (row.updated !== updated) throw new Error('Newer version saved elsewhere');
+  });
+}
+
+/** A fit check and its try-on are saved together or not at all. */
+export async function saveCheck(check: FitCheckRecord, records: FitHistoryRow[], record: FitHistoryRow): Promise<void> {
+  if (!cache) {
+    await shelf('put', check, 'fitchecks');
+    records.push(record);
+    localStorage.setItem(LOCAL_TRYONS_KEY, JSON.stringify(records));
+    return;
+  }
+  const id = String(check.id);
+  const tryon = (tryonIds[records.length] ??= newId());
+  const updated = stamp(confirmed.get('fitchecks/' + id));
+  const row = await request<StoreRow & { tryon: StoreRow }>('fitchecks/' + encodeURIComponent(id), 'PUT', {
+    data: check, updated, expected: confirmed.get('fitchecks/' + id) ?? 0, tryon: { id: tryon, data: record, updated: stamp() },
+  });
+  const { tryon: saved, ...own } = row;
+  keep('fitchecks', id, own);
+  keep('tryons', tryon, saved);
+  records.push(record);
 }
 
 const saveFailed = (): void => onFail?.('Could not save changes. Reload and try again.');
@@ -248,6 +302,7 @@ export async function shelf(
   if (method === 'delete') {
     await request(name + '/' + encodeURIComponent(String(arg)), 'DELETE');
     rows.delete(String(arg));
+    confirmed.delete(name + '/' + String(arg));
   }
 }
 

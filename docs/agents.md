@@ -57,6 +57,55 @@ Without Docker, edit the file in the data directory and run `apply` with no `-`.
 
 From then on **Considering** shows your list under **My list**, and no longer shows the wishlist from your files. You can run `plan` again later to decide what you deferred or to pick up new records.
 
+## Move sizing into the studio
+
+This step is optional. Until you take it, your sizing comes from `fit.json`, your clothing notes and the studio's saved records, and agents can't see it. Afterwards the studio, its size suggestions and connected agents all use one set of records in `studio.db`.
+
+Start a shared list first (above). Then:
+
+```sh
+docker compose exec -T fitting-room node dist/server/fit-review.js plan
+```
+
+This writes `fit-review.json` to the data directory and changes nothing else. It holds private data. It lists the sources read, the disagreements to settle in `questions`, and under `proposed` exactly what would move. It starts as what the studio shows today.
+
+Work on a copy in a temporary folder outside the checkout:
+
+```sh
+review=$(mktemp -d)   # readable only by you
+docker compose exec -T fitting-room sh -c 'cat "$FITTING_ROOM_DATA/fit-review.json"' > "$review/fit-review.json"
+```
+
+Correct `proposed`, set `approved` to `true`, then send it back:
+
+```sh
+docker compose exec -T fitting-room node dist/server/fit-review.js apply - < "$review/fit-review.json"
+```
+
+Delete the folder once it has moved. Without Docker, edit the file in the data directory and run `apply` with no `-`.
+
+- Keep every row of `items` in its place. Saved looks point at rows by position. Replace a wrong row with `[]` to remove it, and add new rows at the end.
+- If your edits change a size suggestion on a checked page, `apply` lists the changes under `differences` and asks you to approve again. With Docker, copy the updated file out again first.
+- `apply` stops if your records changed since `plan`. Delete `fit-review.json` and plan again.
+
+`apply` copies the database, `fit.json`, the notes reading and the note files to `backups/` first. Reload any open studio tabs afterwards. To undo, stop the studio and put the backup's `studio.db` back in the data directory, removing `studio.db-wal` and `studio.db-shm`. That also undoes everything saved since.
+
+After the move:
+
+- `fit.json` and clothing notes are no longer read. Correct records in the studio or through an agent.
+- A browser that still holds old records of its own does not import them. A page that is behind is asked to reload instead of overwriting a newer change.
+- Agents see brands, products, sizes, verdicts, brand rules and your usual sizes. They never see body measurements or photos. Notes on fit records are shown to them only if an agent wrote them.
+
+| HTTP | MCP tool | What it does |
+| --- | --- | --- |
+| `GET /sizing`, `PATCH /sizing` | `get_sizing`, `update_sizing` | Usual sizes and preferred room |
+| `GET /items/{id}/recommendation` | `suggest_size` | A size for a saved item |
+| `GET /fits`, `POST /fits` | `search_fits`, `record_fit` | What was tried and how it fit |
+| `POST /fits/{id}/corrections` | `correct_fit` | Correct a record, keeping its history |
+| `GET /rules`, `POST /rules`, `PATCH /rules/{id}` | `list_brand_rules`, `create_brand_rule`, `update_brand_rule` | Sizing rules for a brand |
+
+These operations are not offered until the move, and `GET /capabilities` shows `features.fit` once they are.
+
 ## Connect
 
 Use the address you open the studio at, such as `http://localhost:8764`.
