@@ -1,6 +1,7 @@
 // Signed notifications: what is sent, retried, held and dropped. Every value is made up.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -275,7 +276,7 @@ test('a new destination hears nothing old, and off means off', async (t) => {
   assert.deepEqual(status(core).recent.map((r) => [r.event_id, r.state]), [[id, 'delivered']]);
   assert.equal(alerts().some((a: any) => a.id === id), false, 'a test is not an alert');
   remove(core);
-  assert.deepEqual(status(core), { url: null, recent: [] });
+  assert.deepEqual(status(core), { url: null, recent: [], outstanding: [], last_attempt: null });
   assert.throws(() => sendTest(core), { code: 'not_configured' });
   assert.equal(store.price, '70.00');
 });
@@ -323,6 +324,26 @@ test('the owner sets a destination by command and the running studio delivers to
   assert.match(webhook(dir, ['status'], { env }).text, /previous secret also signs/);
   assert.match(webhook(dir, ['retry', 'evt_missing'], { env }).text, /No delivery with that ID/);
   assert.equal(webhook(dir, ['retry'], { env }).status, 1);
+  // A lost or different key changes nothing, and no key is made in its place.
+  const keyFile = join(dir, 'webhook.key');
+  const saved = readFileSync(keyFile, 'utf8');
+  const stored = () => {
+    const db = new DatabaseSync(join(dir, 'studio.db'), { readOnly: true });
+    try {
+      return db.prepare("SELECT value FROM svc_meta WHERE key='webhook'").get()!.value;
+    } finally {
+      db.close();
+    }
+  };
+  const before = stored();
+  rmSync(keyFile);
+  for (const extra of [{}, { FITTING_ROOM_WEBHOOK_KEY: Buffer.alloc(32, 9).toString('base64') }] as Array<Record<string, string>>) {
+    const refused = webhook(dir, ['rotate'], { env: { ...env, ...extra } });
+    assert.deepEqual([refused.status, /nothing was changed/.test(refused.text), /whsec_/.test(refused.text)], [1, true, false], refused.text);
+  }
+  assert.deepEqual([stored(), existsSync(keyFile)], [before, false]);
+  writeFileSync(keyFile, saved, { mode: 0o600 });
+  assert.match(webhook(dir, ['rotate'], { env }).text, /whsec_/);
   assert.match(webhook(dir, ['off'], { env }).text, /off/);
 });
 
@@ -351,9 +372,10 @@ test('a delivery that ran out of time can be sent again only while it is true', 
   receiver.status = 503;
   const watch = await alerted();
   const id = () => alerts().at(-1).id as string;
-  assert.equal(readiness(core, true).delivery, 'ok', 'nothing has failed yet');
+  const health = () => (({ delivery, last_delivery }) => [delivery, last_delivery])(readiness(core, true));
+  assert.deepEqual(health(), ['clear', null], 'nothing has failed yet');
   await sender.tick();
-  assert.equal(readiness(core, true).delivery, 'failing');
+  assert.deepEqual(health(), ['outstanding', 'failed']);
   assert.throws(() => retry(core, id()), { code: 'not_retryable' });
   const runOut = async () => {
     for (let i = 0; i < 30; i++) {
@@ -365,9 +387,24 @@ test('a delivery that ran out of time can be sent again only while it is true', 
   await runOut();
   receiver.status = 200;
   retry(core, id());
-  await advance(60);
-  await sender.tick();
-  assert.deepEqual([delivery().state, new Set(seen.map((s) => s.headers['webhook-id'])).size, readiness(core, true).delivery], ['delivered', 1, 'ok']);
+  assert.deepEqual(health(), ['outstanding', 'failed'], 'queued again is not delivered');
+  // Newer messages getting through show the connection works without hiding the one still owed.
+  for (let i = 0; i < 12; i++) {
+    core.run("UPDATE svc_deliveries SET next_at=? WHERE event_id=?", core.now() + 3_600_000, id());
+    sendTest(core);
+    await sender.tick();
+  }
+  assert.deepEqual(health(), ['outstanding', 'accepted']);
+  assert.deepEqual([status(core).recent.some((r) => r.event_id === id()), status(core).outstanding.map((r) => r.event_id)], [false, [id()]]);
+  core.run("UPDATE svc_deliveries SET next_at=? WHERE event_id=?", core.now(), id());
+  let during: unknown[] = [];
+  await new Sender(core, KEY, async (_u, headers, body) => {
+    during = health();
+    seen.push({ url: '', headers, body });
+    return 200;
+  }).tick();
+  assert.equal(during[0], 'outstanding', 'still owed while it is being sent');
+  assert.deepEqual([delivery().state, new Set(seen.filter((s) => JSON.parse(s.body).type !== 'webhook.test').map((s) => s.headers['webhook-id'])).size, health()], ['delivered', 1, ['clear', 'accepted']]);
 
   store.price = '60.00';
   receiver.status = 503;
@@ -419,4 +456,33 @@ test('the example receiver verifies, stores once and refuses the rest', async (t
   await new Sender(real, KEY, async (_url, headers, sent) => (answered = (await fetch(url, { method: 'POST', headers, body: sent })).status)).tick();
   assert.equal(answered, 204);
   assert.equal(inbox.prepare('SELECT COUNT(*) n FROM inbox').get()!.n, 2);
+});
+
+test('the example receiver finishes after a restart what it had only stored, in a private place', async (t) => {
+  const home = scratch(t);
+  const secret = 'whsec_' + Buffer.alloc(32, 3).toString('base64');
+  const start = async () => {
+    const child = spawn(process.execPath, [resolve('examples/receiver.mjs')], { env: { PATH: process.env.PATH, HOME: home, PORT: '0', WEBHOOK_SECRET: secret }, stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (c) => (out += c));
+    for (let i = 0; i < 100 && !out.includes('Listening'); i++) await new Promise((done) => setTimeout(done, 50));
+    const stop = async () => {
+      child.kill();
+      await new Promise((done) => child.once('exit', done));
+    };
+    return { out: () => out, stop };
+  };
+  await (await start()).stop();
+  const folder = join(home, '.local', 'share', 'fitting-room-receiver');
+  const file = join(folder, 'inbox.db');
+  assert.deepEqual([statSync(folder).mode & 0o777, statSync(file).mode & 0o777], [0o700, 0o600]);
+  // Stored, then stopped before it could be delivered.
+  const inbox = new DatabaseSync(file);
+  t.after(() => inbox.close());
+  inbox.prepare('INSERT INTO inbox (id,received,body) VALUES (?,?,?)').run('evt_left', Date.now(), JSON.stringify({ version: 1, id: 'evt_left', type: 'webhook.test', data: {} }));
+  const again = await start();
+  t.after(again.stop);
+  for (let i = 0; i < 100 && !again.out().includes('evt_left'); i++) await new Promise((done) => setTimeout(done, 50));
+  assert.match(again.out(), /Test received\. \(evt_left\)/);
+  assert.equal(inbox.prepare('SELECT handled FROM inbox').get()!.handled !== null, true);
 });

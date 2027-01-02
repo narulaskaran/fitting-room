@@ -491,7 +491,7 @@ export function readiness(core: Core, enabled: boolean): Row {
     status, heartbeat_at: beaten === null ? null : core.iso(beaten), watches: live.length,
     needs_attention: live.filter((w) => healthOf(core, w.data) === 'needs_attention').length,
     // Apart from the checks: they can run well while nothing reaches the receiver.
-    delivery: deliveryHealth(core),
+    ...deliveryHealth(core),
   };
 }
 

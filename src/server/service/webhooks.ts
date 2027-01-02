@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { isPublicAddress, safeLookup } from '../product.js';
 import { listStarted } from './access.js';
 import { type Core, newId, type Row } from './core.js';
-import { deliveryOf, enqueue } from './deliveries.js';
+import { deliveryOf, enqueue, lastAttempt, outstandingDeliveries, recordAttempt } from './deliveries.js';
 import { ServiceError } from './schema.js';
 import { stillOffered } from './watches.js';
 
@@ -32,15 +32,17 @@ interface Hook {
 
 // ---------- Secrets ----------
 
-/** The key that protects the signing secret stays out of the database. */
-export function deploymentKey(dataDir: string): Buffer {
+/** The key that protects the signing secret stays out of the database. Only choosing a destination creates one. */
+export function deploymentKey(dataDir: string, create = false): Buffer {
   let text = process.env.FITTING_ROOM_WEBHOOK_KEY;
   if (!text) {
     const file = join(dataDir, 'webhook.key');
-    try {
-      writeFileSync(file, randomBytes(32).toString('base64') + '\n', { flag: 'wx', mode: 0o600 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (create) {
+      try {
+        writeFileSync(file, randomBytes(32).toString('base64') + '\n', { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
     }
     text = readFileSync(file, 'utf8').trim();
   }
@@ -177,6 +179,12 @@ export function rotate(core: Core, key: () => Buffer): { secret: string; until: 
   const secret = newSecret();
   return core.transaction(() => {
     const hook = need(core);
+    // The old secret has to sign for another day. Change nothing if it can no longer be read.
+    try {
+      unseal(key(), hook.secret);
+    } catch {
+      throw new ServiceError(409, 'key_unreadable', 'The current secret cannot be read with this key, so nothing was changed. Restore webhook.key or FITTING_ROOM_WEBHOOK_KEY, or run "set" again, which replaces the secret at once and drops the queue.');
+    }
     const until = core.now() + OVERLAP;
     core.setMeta('webhook', { ...hook, secret: seal(key(), secret), previous: { secret: hook.secret, until } } satisfies Hook);
     return { secret, until: core.iso(until) };
@@ -198,7 +206,8 @@ export function retry(core: Core, id: string): void {
     if (row.ended_at || (status !== 'active' && status !== 'pending')) {
       throw new ServiceError(409, 'no_longer_true', 'What this message says no longer holds, so it is not sent again');
     }
-    core.run("UPDATE svc_deliveries SET state='pending', attempts=0, last_error=NULL, next_at=?, deadline=?, updated_at=? WHERE event_id=?", now, now + 24 * HOUR, now, id);
+    // The last failure stays on record, and counted as outstanding, until the receiver accepts the message.
+    core.run("UPDATE svc_deliveries SET state='pending', attempts=0, next_at=?, deadline=?, updated_at=? WHERE event_id=?", now, now + 24 * HOUR, now, id);
   });
 }
 
@@ -212,14 +221,16 @@ export function sendTest(core: Core): string {
   });
 }
 
-export function status(core: Core): { url: string | null; recent: Row[]; previous_until?: string } {
+export function status(core: Core): { url: string | null; recent: Row[]; outstanding: Row[]; last_attempt: Row | null; previous_until?: string } {
   const hook = hookOf(core);
-  if (!hook) return { url: null, recent: [] };
+  if (!hook) return { url: null, recent: [], outstanding: [], last_attempt: null };
+  const describe = (e: Row) => ({ event_id: e.id, type: e.type, at: core.iso(e.at as number), ...deliveryOf(core, e.id as string) });
   const recent = core
     .all('SELECT e.id,e.type,e.at FROM svc_deliveries d JOIN svc_events e ON e.id=d.event_id WHERE d.generation=? ORDER BY e.seq DESC LIMIT 10', hook.generation)
-    .map((e) => ({ event_id: e.id, type: e.type, at: core.iso(e.at as number), ...deliveryOf(core, e.id as string) }));
+    .map(describe);
+  const last = lastAttempt(core);
   const until = hook.previous && hook.previous.until > core.now() ? { previous_until: core.iso(hook.previous.until) } : {};
-  return { url: hook.url, recent, ...until };
+  return { url: hook.url, recent, outstanding: outstandingDeliveries(core).map(describe), last_attempt: last && { result: last.result, at: core.iso(last.at) }, ...until };
 }
 
 // ---------- Sender ----------
@@ -318,6 +329,7 @@ export class Sender {
       error = /timed out|blocked address/.test(message) ? message : (code ?? 'could not send');
     }
     const now = core.now();
+    recordAttempt(core, hook.generation, !error);
     const wait = Math.round(RETRIES[Math.min(attempts, RETRIES.length) - 1] * (1 + Math.random() * 0.1));
     const state = !error ? 'delivered' : now + wait >= (event.deadline as number) ? 'exhausted' : 'pending';
     // Only the row this attempt claimed. One cancelled meanwhile stays cancelled,

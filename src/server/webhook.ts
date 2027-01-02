@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Core } from './service/core.js';
+import { Core, type Row } from './service/core.js';
 import { ServiceError } from './service/schema.js';
 import { configure, deploymentKey, remove, retry, rotate, sendTest, status } from './service/webhooks.js';
 import { openStore } from './store.js';
@@ -27,7 +27,7 @@ const store = openStore(dir);
 try {
   const core = new Core(store.db);
   if (action === 'set') {
-    const secret = configure(core, () => deploymentKey(dir), value);
+    const secret = configure(core, () => deploymentKey(dir, true), value);
     console.log('Destination saved. Give your receiver this signing secret now. It is not shown again.\n' + secret);
   } else if (action === 'rotate') {
     const { secret, until } = rotate(core, () => deploymentKey(dir));
@@ -41,10 +41,13 @@ try {
     remove(core);
     console.log('Notifications are off. Alerts are still recorded.');
   } else {
-    const { url: destination, recent, previous_until } = status(core);
+    const { url: destination, recent, outstanding, last_attempt, previous_until } = status(core);
     console.log(destination ? `Sending to ${destination}` : 'Notifications are off.');
     if (previous_until) console.log(`The previous secret also signs until ${previous_until}.`);
-    for (const r of recent) console.log([r.at, r.type, r.event_id, r.state, `attempts: ${r.attempts}`, r.last_error, r.next_attempt_at && `next: ${r.next_attempt_at}`].filter(Boolean).join('  '));
+    if (last_attempt) console.log(`Latest attempt: ${last_attempt.result} at ${last_attempt.at}.`);
+    const line = (r: Row) => [r.at, r.type, r.event_id, r.state, `attempts: ${r.attempts}`, r.last_error, r.next_attempt_at && `next: ${r.next_attempt_at}`].filter(Boolean).join('  ');
+    if (outstanding.length) console.log(`Not yet delivered after failing (${outstanding.length}):\n${outstanding.map(line).join('\n')}`);
+    if (recent.length) console.log(`Latest messages:\n${recent.map(line).join('\n')}`);
   }
 } catch (error) {
   console.error(error instanceof ServiceError ? error.message : 'That did not work: ' + (error as Error).message);
