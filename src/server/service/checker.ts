@@ -4,7 +4,7 @@ import { FetchError, safeGet, type SafeGetResponse } from '../product.js';
 import { listStarted } from './access.js';
 import type { Core } from './core.js';
 import { findOffer, type Offer, type Target, type Unknown, UnknownOffer } from './offers.js';
-import { type Claim, claimDue, type Result, settle, storeOf } from './watches.js';
+import { beat, type Claim, claimDue, type Result, settle, storeOf, sweep } from './watches.js';
 
 const AGENT = 'Mozilla/5.0 (compatible; FittingRoom/1.0; personal price check)';
 const CONCURRENCY = 3;
@@ -94,6 +94,7 @@ export class Checker {
   private running = new Set<Promise<void>>();
   private stores = new Set<string>();
   private timer: NodeJS.Timeout | undefined;
+  private swept = 0;
   private readonly core: Core;
   private readonly check: (target: Target) => Promise<Offer>;
 
@@ -122,6 +123,11 @@ export class Checker {
   /** Claim and start due checks. Returns how many were started. */
   tick(): number {
     if (!listStarted(this.core)) return 0;
+    beat(this.core);
+    if (this.core.now() - this.swept >= 60_000) {
+      this.swept = this.core.now();
+      sweep(this.core);
+    }
     const claims = claimDue(this.core, this.stores, CONCURRENCY - this.running.size);
     for (const claim of claims) {
       // A result that cannot be saved must not stop the server. The lease lapses and the check runs again.

@@ -81,7 +81,7 @@ Give each agent its own short name without spaces, such as `my-agent`, and use t
 | `GET /watches`, `GET /watches/{id}` | `list_watches`, `get_watch` | Price watches, their health and recent checks |
 | `POST /watches`, `PATCH /watches/{id}` | `create_watch`, `update_watch` | Watch a price, then confirm, edit, pause, resume or retire it |
 | `POST /watches/{id}/checks` | `check_watch` | Check now, at most once a minute |
-| `GET /alerts`, `GET /alerts/{id}` | `list_alerts`, `get_alert` | Prices that met a limit |
+| `GET /alerts`, `GET /alerts/{id}` | `list_alerts`, `get_alert` | Prices that met a limit, and watches that need attention |
 
 Saving a link never opens it. Watching its price does.
 
@@ -98,6 +98,10 @@ A price at or under the limit, in stock, creates one alert. The same or a higher
 Only stores that publish each variant's price and stock as structured data (JSON-LD) work. Anything unclear counts as unknown, with the reason in `failure`, and never alerts. A page-wide or "from" price, a member or expired price, a similar variant, an offer for another region and "online only" without plain stock don't count. A redirect to another page counts as unknown too, and a store that asks for fewer requests is left alone for as long as it asked.
 
 Archiving an item, or changing its link or options, pauses its watches. Send `watch_revisions` with that change: each running watch's id and the revision you read. The studio lists the watches and asks before it does the same. Add `pause_watches` to pause on purpose, for example after buying the item.
+
+A watch **needs attention** after three failures in a row, or two intervals without a verified check. That creates one `watch.degraded` alert, which ends at the next verified check. Paused time doesn't count.
+
+`GET /api/v1/health` tells whether checks are happening. It answers even with agent access off and holds counts only. `status` is `ok`, `idle` (no running watches), `stale` (the checker is silent or behind) or `off` (`FITTING_ROOM_WATCHES=0`), and the last two return HTTP 503. `ok` means checks run, not that they succeed: see `needs_attention`.
 
 A check requests the listing and the store's `robots.txt` from the studio's address. Turning agent access off does **not** stop checks. To stop them all, set `FITTING_ROOM_WATCHES=0` in `.env` and restart.
 

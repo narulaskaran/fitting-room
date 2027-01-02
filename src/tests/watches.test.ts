@@ -8,7 +8,7 @@ import { startList } from '../server/service/access.js';
 import { type Call, Core, type Row } from '../server/service/core.js';
 import { findOffer, type Target, UnknownOffer } from '../server/service/offers.js';
 import { execute } from '../server/service/operations.js';
-import { claimDue, settle } from '../server/service/watches.js';
+import { claimDue, readiness, settle } from '../server/service/watches.js';
 import { group, page, URL_, variant } from './pages.js';
 import { access, scratch, startStudio } from './studio.js';
 
@@ -47,8 +47,10 @@ function lab(t: TestContext) {
     await advance(0);
     return id as string;
   };
-  const alerts = (after = 0) => run('list_alerts', { after }).alerts as any[];
-  return { core, store, run, item, create, advance, watch, edit, active, alerts, source, restart: () => (checker = new Checker(new Core(db, () => time), source)) };
+  const events = (type: string, after = 0) => (run('list_alerts', { after }).alerts as any[]).filter((a) => a.type === type);
+  const alerts = (after = 0) => events('price.qualified', after);
+  const incidents = () => events('watch.degraded');
+  return { core, store, run, item, create, advance, watch, edit, active, alerts, incidents, source, restart: () => (checker = new Checker(new Core(db, () => time), source)) };
 }
 
 test('nothing is requested without a watch, and nothing alerts before the variant is confirmed', async (t) => {
@@ -228,6 +230,66 @@ test('a claim that cannot be saved leaves no store blocked', async (t) => {
   core.db.exec('DROP TRIGGER broken');
   assert.equal(claimDue(core, busy, 1).length, 1);
   assert.deepEqual([...busy], ['shop.example.com']);
+});
+
+test('trouble opens one incident, and one verified check closes it', async (t) => {
+  const { core, store, advance, active, watch, edit, incidents } = lab(t);
+  const id = await active();
+  store.fail = 'blocked';
+  await advance(400);
+  assert.equal(incidents().length, 0, 'one failure inside two intervals is not yet an incident');
+  await advance(400);
+  assert.equal(incidents().length, 1, 'two intervals without a verified check are');
+  await advance(900);
+  await advance(1500);
+  await advance(1500);
+  assert.deepEqual(incidents().map((a) => [a.current, a.data.reason]), [[true, 'blocked']]);
+  // Changing the limit, pausing and resuming neither close it nor open another.
+  edit(id, { max_minor: 7000 });
+  edit(id, { status: 'paused' });
+  assert.equal(readiness(core, true).status, 'idle');
+  edit(id, { status: 'active' });
+  await advance(0);
+  assert.deepEqual([incidents().length, incidents()[0].current, watch(id).health], [1, true, 'needs_attention']);
+  store.fail = '';
+  await advance(1500);
+  assert.deepEqual([incidents()[0].current, incidents()[0].ended_reason, watch(id).health], [false, 'recovered', 'ok']);
+  store.fail = 'not_found';
+  for (let i = 0; i < 3; i++) await advance(1500);
+  assert.equal(incidents().length, 2);
+  edit(id, { status: 'retired' });
+  assert.equal(incidents()[1].current, false);
+});
+
+test('a watch nobody checked is reported, and readiness never vouches for a stopped checker', async (t) => {
+  const { core, advance, active, incidents, source } = lab(t);
+  assert.deepEqual(readiness(core, true), { status: 'idle', heartbeat_at: null, watches: 0, needs_attention: 0 });
+  await active();
+  assert.deepEqual([readiness(core, true).status, readiness(core, false).status], ['ok', 'off']);
+  let later = core.now() + 6 * MINUTE;
+  const quiet = new Core(core.db, () => later);
+  assert.equal(readiness(quiet, true).status, 'stale', 'no heartbeat for five minutes');
+  later = core.now() + 800 * MINUTE;
+  assert.deepEqual([readiness(quiet, true).status, readiness(quiet, true).needs_attention], ['stale', 1]);
+  // The server comes back: the gap is reported once, then the check clears it.
+  const back = new Checker(quiet, source);
+  back.tick();
+  back.tick();
+  await back.idle();
+  assert.deepEqual(incidents().map((a) => [a.data.reason, a.ended_reason]), [['overdue', 'recovered']]);
+  assert.deepEqual([readiness(quiet, true).status, readiness(quiet, true).needs_attention], ['ok', 0]);
+  await advance(0);
+});
+
+test('the health probe answers with agent access off and is absent from the demo', async (t) => {
+  const studio = await startStudio(t, scratch(t));
+  const reply = await studio.send('GET', '/api/v1/health');
+  assert.deepEqual([reply.status, reply.json], [200, { status: 'idle', heartbeat_at: null, watches: 0, needs_attention: 0 }]);
+  assert.equal((await studio.send('GET', '/api/v1/health', { Origin: 'https://example.com' })).status, 403);
+  assert.equal((await studio.send('POST', '/api/v1/health')).status, 405);
+  assert.equal((await studio.send('GET', '/api/v1/items')).status, 403);
+  const demo = await startStudio(t, scratch(t), false);
+  assert.equal((await demo.send('GET', '/api/v1/health')).status, 404);
 });
 
 test('a stopped checker cannot look healthy', async (t) => {

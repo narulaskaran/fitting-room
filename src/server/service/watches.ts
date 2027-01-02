@@ -47,6 +47,8 @@ export interface Watch {
   lease_until: number | null;
   /** The qualifying period that has already been alerted. */
   period: { lowest: number } | null;
+  /** Open from the moment a watch needs attention until a check verifies it again. */
+  incident: string | null;
 }
 
 const watches = (core: Core, item?: string): Array<Doc<Watch>> => core.docs<Watch>('watch', item);
@@ -57,9 +59,28 @@ export const storeOf = (url: string): string => new URL(url).hostname.replace(/^
 /** A store that asked for a pause is left alone by every watch, however the check was asked for. */
 const holdOf = (core: Core, url: string): number => core.meta<number>('hold:' + storeOf(url)) ?? 0;
 
-const endAlerts = (core: Core, watch: string, reason: string): void => {
-  core.run('UPDATE svc_events SET ended_at=?, ended_reason=? WHERE watch_id=? AND ended_at IS NULL', core.now(), reason, watch);
+type EventType = 'price.qualified' | 'watch.degraded';
+const endAlerts = (core: Core, watch: string, type: EventType, reason: string): void => {
+  core.run('UPDATE svc_events SET ended_at=?, ended_reason=? WHERE watch_id=? AND type=? AND ended_at IS NULL', core.now(), reason, watch, type);
 };
+const emit = (core: Core, type: EventType, watch: string, data: Row, fingerprint: unknown): void => {
+  core.run(
+    'INSERT INTO svc_events(id,type,watch_id,at,data,fingerprint) VALUES (?,?,?,?,?,?)',
+    newId('evt'), type, watch, core.now(), JSON.stringify(data), core.digest(fingerprint),
+  );
+};
+
+/** One incident, and one event, however long the trouble lasts. */
+function degrade(core: Core, doc: Doc<Watch>): boolean {
+  const w = doc.data;
+  if (w.incident || !isLive(w) || healthOf(core, w) !== 'needs_attention') return false;
+  w.incident = newId('inc');
+  emit(core, 'watch.degraded', doc.id, {
+    watch_id: doc.id, item_id: w.item_id, incident_id: w.incident, reason: w.last_reason ?? 'overdue',
+    consecutive_failures: w.failures, last_verified_at: w.verified ? core.iso(w.verified.at) : null,
+  }, ['incident', w.incident]);
+  return true;
+}
 
 // ---------- Commands ----------
 
@@ -136,7 +157,7 @@ export function createWatch(core: Core, call: Call, args: Row): Receipt {
       currency: a.currency as string, max_minor: a.max_minor as number,
       interval_minutes: (a.interval_minutes as number) ?? limits.interval.default, confirmed: false, config: 1,
       discovered: null, choices: null, verified: null, stock_at: null, failures: 0, last_reason: null, last_attempt: null,
-      fresh_since: now, paused_at: null, next_due: now, lease: 0, lease_until: null, period: null,
+      fresh_since: now, paused_at: null, next_due: now, lease: 0, lease_until: null, period: null, incident: null,
     };
     const kept = watches(core).filter((w) => w.data.status !== 'retired');
     const twin = twinOf(core, '', data);
@@ -209,7 +230,9 @@ export function updateWatch(core: Core, call: Call, args: Row): Receipt {
     } else if (status === 'retired') {
       pause(core, doc, 'requested');
       w.status = 'retired';
-      endAlerts(core, id, 'watch_retired');
+      endAlerts(core, id, 'price.qualified', 'watch_retired');
+      endAlerts(core, id, 'watch.degraded', 'watch_retired');
+      w.incident = null;
     } else if (status === 'active' && w.status === 'paused') {
       matchesItem(core, w);
       // Time spent paused never counts as stale.
@@ -225,7 +248,7 @@ export function updateWatch(core: Core, call: Call, args: Row): Receipt {
       // An earlier alert still covers this period only if the last verified offer meets the new limit too.
       const seen = w.verified;
       if (w.period && !(seen?.in_stock && seen.price_minor !== null && seen.price_minor <= w.max_minor)) {
-        endAlerts(core, id, 'limit_changed');
+        endAlerts(core, id, 'price.qualified', 'limit_changed');
         w.period = null;
       }
       if (isLive(w)) job = queue(core, doc);
@@ -307,6 +330,7 @@ export function claimDue(core: Core, busy: Set<string>, slots: number): Claim[] 
         // The previous worker died. Count it and carry on with the same watch.
         core.run("UPDATE svc_attempts SET outcome='unknown', reason='interrupted', finished_at=? WHERE watch_id=? AND outcome='running'", now, watch.id);
         fail(core, w, 'interrupted');
+        degrade(core, watch);
       }
       const attempt = queue(core, watch);
       w.lease++;
@@ -362,6 +386,7 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
     if ('reason' in outcome) {
       if (outcome.choices) w.choices = outcome.choices;
       fail(core, w, outcome.reason, outcome.retryAfter);
+      degrade(core, doc);
       core.touch('watch', doc);
       finish('unknown', outcome.reason);
       return 'unknown';
@@ -373,6 +398,10 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
     w.last_attempt = w.stock_at = w.fresh_since = now;
     w.lease_until = null;
     w.choices = null;
+    if (w.incident) {
+      endAlerts(core, doc.id, 'watch.degraded', 'recovered');
+      w.incident = null;
+    }
     schedule(core, w);
     const evidence = { product_id: offer.product_id, variant_id: offer.variant_id, price_minor: offer.price_minor, currency: offer.currency, in_stock: offer.in_stock, source: 'structured' };
     let activated = false;
@@ -396,17 +425,13 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
 
     if (offer.in_stock && offer.price_minor !== null && offer.price_minor <= w.max_minor) {
       if (!w.period || offer.price_minor < w.period.lowest) {
-        endAlerts(core, doc.id, 'superseded');
+        endAlerts(core, doc.id, 'price.qualified', 'superseded');
         const data = { watch_id: doc.id, item_id: w.item_id, price_minor: offer.price_minor, max_minor: w.max_minor, currency: w.currency, variant_id: offer.variant_id, options: w.target.options, url: w.target.url };
-        core.run(
-          'INSERT INTO svc_events(id,type,watch_id,at,data,fingerprint) VALUES (?,?,?,?,?,?)',
-          newId('evt'), 'price.qualified', doc.id, now, JSON.stringify(data),
-          core.digest(['price', doc.id, w.target, w.currency, offer.price_minor, claim.attempt]),
-        );
+        emit(core, 'price.qualified', doc.id, data, ['price', doc.id, w.target, w.currency, offer.price_minor, claim.attempt]);
         w.period = { lowest: offer.price_minor };
       }
     } else {
-      endAlerts(core, doc.id, offer.in_stock ? 'above_limit' : 'sold_out');
+      endAlerts(core, doc.id, 'price.qualified', offer.in_stock ? 'above_limit' : 'sold_out');
       w.period = null;
     }
     // Becoming active is a change of state that a reader's revision should reflect.
@@ -417,14 +442,46 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
   });
 }
 
+/** Open incidents for watches nobody managed to check, for example after the server was off. */
+export function sweep(core: Core): void {
+  core.transaction(() => {
+    for (const doc of watches(core)) if (degrade(core, doc)) core.touch('watch', doc);
+  });
+}
+
 // ---------- Views ----------
+
+const isOverdue = (core: Core, w: Watch): boolean =>
+  w.next_due !== null && core.now() - Math.max(w.next_due, holdOf(core, w.target.url)) > limits.lease + MINUTE;
+
+const HEARTBEAT = 30_000;
+const STALE = 5 * MINUTE;
+
+/** Called by the checker as it works, so that a stopped one can be noticed. */
+export function beat(core: Core): void {
+  if (core.now() - (core.meta<number>('heartbeat') ?? 0) >= HEARTBEAT) core.setMeta('heartbeat', core.now());
+}
+
+/** Whether checks are happening, worked out on each call. It says nothing about any garment. */
+export function readiness(core: Core, enabled: boolean): Row {
+  const live = core.ready ? watches(core).filter((w) => isLive(w.data)) : [];
+  const beaten = core.meta<number>('heartbeat') ?? null;
+  const status = !live.length ? 'idle'
+    : !enabled ? 'off'
+    : beaten === null || core.now() - beaten > STALE || live.some((w) => isOverdue(core, w.data)) ? 'stale'
+    : 'ok';
+  return {
+    status, heartbeat_at: beaten === null ? null : core.iso(beaten), watches: live.length,
+    needs_attention: live.filter((w) => healthOf(core, w.data) === 'needs_attention').length,
+  };
+}
 
 /** Computed from stored times on every read, so a stopped checker cannot look healthy. */
 export function healthOf(core: Core, w: Watch): Health {
   if (w.status === 'paused' || w.status === 'retired') return w.status;
   const now = core.now();
-  if (w.failures >= 3 || now - w.fresh_since > 2 * w.interval_minutes * MINUTE + limits.lease) return 'needs_attention';
-  if (w.next_due && now - Math.max(w.next_due, holdOf(core, w.target.url)) > limits.lease + MINUTE) return 'overdue';
+  if (w.incident || w.failures >= 3 || now - w.fresh_since > 2 * w.interval_minutes * MINUTE + limits.lease) return 'needs_attention';
+  if (isOverdue(core, w)) return 'overdue';
   if (w.failures) return 'failing';
   if (w.status === 'pending') return w.discovered ? 'needs_confirmation' : 'verifying';
   return 'ok';
