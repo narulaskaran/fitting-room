@@ -12,6 +12,7 @@ export interface Target {
 }
 
 export interface Offer {
+  source?: 'rendered';
   product_id: string;
   product_name: string;
   variant_id: string;

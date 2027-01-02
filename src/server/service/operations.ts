@@ -81,7 +81,7 @@ export const operations: readonly Operation[] = [
       limits: {
         page_size: paging.limit.maximum,
         watches: {
-          source: 'Offers published as JSON-LD structured data on the listing', rule: 'A fixed maximum price per unit, in the currency’s minor unit',
+          source: 'Offers published as JSON-LD structured data on the listing', rendered: Boolean(process.env.FITTING_ROOM_RENDER_QUEUE), rule: 'Maximum price, fixed percentage drop or both',
           interval_minutes: limits.interval, maximum: limits.watches, checks_running: process.env.FITTING_ROOM_WATCHES !== '0',
         },
       },
