@@ -32,6 +32,18 @@ test('the skill names only tools that exist', () => {
   for (const name of named) assert.ok(operations.some((o) => o.name === name), name);
 });
 
+// A list started before older records arrive would look complete when it is not.
+test('the skill finds an existing studio and brings in its records before anything starts a list', () => {
+  const text = readFileSync(skill, 'utf8');
+  const at = (phrase: string) => {
+    const found = text.indexOf(phrase);
+    assert.ok(found >= 0, phrase);
+    return found;
+  };
+  const order = ['does **not** mean there is no studio', 'docker compose up -d --build', 'each browser and at each address', 'run `agent-access.js on`', '`search_items` first'].map(at);
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+});
+
 // The first release's promise, from adding in one client to a conflict in another.
 test('a piece added over HTTP can be liked over MCP, bought once, and not undone by a stale edit', async (t) => {
   const dir = scratch(t);

@@ -6,15 +6,18 @@ Give your agent this:
 
 > Read `skills/fitting-room-setup/SKILL.md` in the Fitting Room repository and help me set it up.
 
-If your agent loads skills from a folder, copy `skills/fitting-room-setup` there. Keep the repository too, since the skill links to its guides.
+If your agent loads skills from a folder, copy `skills/fitting-room-setup` there. The skill's links point into this repository, so keep your checkout and tell the agent where it is.
+
+An agent without a terminal on that computer can still help: it tells you which commands to run, or talks you through the studio.
 
 ## What to expect
 
-1. **Start or find the studio.** It runs in Docker on your computer. Your records stay in a Docker volume or a folder you choose.
-2. **Turn on agent access.** The agent asks first. There is no password, so leave it off if people or devices you don't trust can reach the studio.
-3. **Add your clothes.** Say what you want, own or like. If you already used the studio, you [review those records](agents.md#bring-in-older-records) and approve what moves to the list.
-4. **Check it.** Open **Considering → My list** in the studio.
+1. **Find or start the studio.** The agent asks whether you already have one and looks for it before starting anything, so you don't end up with two.
+2. **Bring in what you have.** If you used the studio before, open it once in each browser you used, then [review those records](agents.md#bring-in-older-records). This comes before anything else is added.
+3. **Agent access, if you want it.** The agent asks first. There is no password, so leave it off if people or devices you don't trust can reach the studio. You can keep the list yourself instead.
+4. **Add your clothes.** Say what you want, own or like.
+5. **Check it.** Open **Considering → My list** in the studio.
 
-Measurements are entered by you under **My fit**. Agents can't read or set them, and there is no photo-based fitting yet.
+Agents can note a piece's options and a size hint. Your measurements and fit history are yours to enter under **My fit**. **Fit check** can already judge a garment from photos of you wearing it; building a 3D body or face from photos isn't available yet.
 
 Whatever your agent reads is sent to its model provider. It should ask before reading your records or photos.

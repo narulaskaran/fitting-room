@@ -12,6 +12,8 @@ docker compose exec fitting-room node dist/server/agent-access.js on
 
 Use `off` to stop and `status` to check. Both take effect at once, and turning access off keeps the list.
 
+On a studio you have used before, first open it once in each browser and at each address you used, so records kept there reach the server before a list starts. If Compose started it from another folder, use `docker exec <container> node dist/server/agent-access.js on`.
+
 Without Docker, run the same `node` command from the checkout with `FITTING_ROOM_DATA` set to your data directory. The demo has no agent access.
 
 If your studio already has a `fit.json`, clothing notes, saved try-ons or saved fit checks, the command stops and changes nothing. [Review those records](#bring-in-older-records) first.
@@ -31,7 +33,7 @@ The review file holds private data. Work on it in a temporary folder outside the
 ```sh
 review=$(mktemp -d)   # readable only by you
 docker compose exec -T fitting-room node dist/server/list-review.js plan
-docker compose exec -T fitting-room cat /data/list-review.json > "$review/list-review.json"
+docker compose exec -T fitting-room sh -c 'cat "$FITTING_ROOM_DATA/list-review.json"' > "$review/list-review.json"
 ```
 
 The file has one row per wish or garment variant, with its sources. Different sizes, colors or store codes under one name are separate rows. Set each `decision`:
@@ -74,12 +76,14 @@ Give each agent its own short name without spaces, such as `my-agent`, and use t
 | `GET /capabilities` | `get_capabilities` | What this version supports |
 | `GET /items` | `search_items` | Search and filter the list |
 | `GET /items/{id}` | `get_item` | One item and its recent changes |
-| `POST /items` | `create_item` | Add an item. Only a name is required |
+| `POST /items` | `create_item` | Add an item. `name` is the only required item field |
 | `PATCH /items/{id}` | `update_item` | Change, archive or restore an item |
 
 Saving a link never opens it.
 
 ## Make a change safely
+
+Every change needs all of these that apply:
 
 | | HTTP header | MCP argument |
 | --- | --- | --- |
