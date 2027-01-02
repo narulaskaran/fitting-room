@@ -44,7 +44,7 @@ export function suggestSize(
 
 export function setShape(shape: Partial<BodyShape>, source: SavedShape['source']): void {
   const s = cleanShape(shape);
-  storeShape({ shape: s, source, at: Date.now() });
+  storeShape({ ...savedShape(), shape: s, source, at: Date.now() });
   reshape(s);
 }
 

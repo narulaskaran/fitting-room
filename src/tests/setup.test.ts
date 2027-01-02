@@ -9,11 +9,12 @@ import { access, fitReview, scratch, startStudio } from './studio.js';
 const chromium = process.env.FITTING_ROOM_CHROMIUM;
 const skip = chromium ? false : 'set FITTING_ROOM_CHROMIUM to run';
 
-async function studio(t: TestContext, options: { renderer?: boolean; portrait?: boolean; moved?: boolean } = {}) {
+async function studio(t: TestContext, options: { renderer?: boolean; broken?: boolean; portrait?: boolean; moved?: boolean } = {}) {
   const dir = scratch(t);
   // Stands in for an avatar of the owner's own: a different file with the same meshes.
   if (options.portrait) copyFileSync('public/mannequin.glb', join(dir, 'portrait.glb'));
-  const env: Record<string, string> = options.renderer ? { FITTING_ROOM_CHROMIUM: chromium! } : {};
+  const browser = options.broken ? join(dir, 'no-browser') : options.renderer ? chromium! : undefined;
+  const env: Record<string, string> = browser ? { FITTING_ROOM_CHROMIUM: browser } : {};
   const server = await startStudio(t, dir, true, env);
   assert.equal(access(dir, 'on').status, 0);
   const send = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
@@ -98,6 +99,18 @@ test('an agent drafts, and only the owner saves or restores', async (t) => {
   assert.equal(readFileSync(join(s.dir, 'portrait.glb')).length, readFileSync('public/mannequin.glb').length, 'the file is never touched');
 });
 
+test('a failed build says so and changes nothing', async (t) => {
+  const s = await studio(t, { broken: true });
+  const id = (await s.agent('POST', '/setup/drafts', { measurements: height })).json.id;
+  assert.equal((await s.agent('POST', `/setup/drafts/${id}/previews`, {}, 1)).status, 201);
+  const failed = await s.built(id);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /renderer failed/);
+  assert.equal((await s.owner('POST', `/setup/drafts/${id}/apply`, { selection: 'avatar' }, failed.revision)).json.error.code, 'draft_state');
+  assert.equal(await s.setting('bodyShape'), undefined);
+  assert.equal((await s.agent('POST', `/setup/drafts/${id}/previews`, {}, failed.revision)).status, 201, 'it can be tried again');
+});
+
 test('a draft goes stale when sizing changes, and discarding forgets it', async (t) => {
   const s = await studio(t);
   const id = (await s.agent('POST', '/setup/drafts', { measurements: height })).json.id;
@@ -158,5 +171,68 @@ test('the owner compares, saves and restores in the studio', { skip, timeout: 18
   assert.equal((await s.setting('bodyShape')).data, null);
   await page.click('#setupclose');
   await page.until('!document.querySelector("#setup")');
+  assert.deepEqual(page.errors, []);
+});
+
+test('face detail needs its own permission, and can be dropped without losing body fit', { skip, timeout: 240_000 }, async (t) => {
+  const s = await studio(t, { renderer: true });
+  const id = (await s.agent('POST', '/setup/drafts', { likeness: { neckWidth: 0.15, jaw: 0.15, nose: 0.15, headWidth: -0.15 } })).json.id;
+  assert.equal((await s.agent('PATCH', '/setup/drafts/' + id, { likeness: { jaw: 0.5 } }, 1)).status, 400);
+  const build = async (revision: number) => {
+    assert.equal((await s.agent('POST', `/setup/drafts/${id}/previews`, {}, revision)).status, 201);
+    const now = await s.built(id);
+    assert.equal(now.status, 'ready', s.server.log());
+    return now.revision as number;
+  };
+  const front = async (revision: number, face?: boolean) => {
+    const { token } = (await s.owner('POST', '/setup/share', { id, revision, face })).json;
+    return (await s.agent('POST', `/setup/drafts/${id}/renders`, { view: 'front', revision, token })).text;
+  };
+  let revision = await build(1);
+  const plain = await front(revision);
+  const detailed = await front(revision, true);
+  assert.notEqual(plain, detailed);
+
+  const dropped = await s.agent('PATCH', '/setup/drafts/' + id, { likeness: { jaw: null, nose: null, headWidth: null } }, revision);
+  assert.equal(dropped.status, 200, dropped.text);
+  revision = await build(dropped.json.revision);
+  assert.equal(await front(revision), plain, 'the neck stays as it was');
+  assert.equal((await s.owner('POST', '/setup/share', { id, revision, face: true })).status, 409);
+  assert.equal((await s.owner('POST', `/setup/drafts/${id}/apply`, { selection: 'avatar' }, revision)).status, 201);
+  assert.deepEqual((await s.setting('bodyShape')).data.likeness, { neckWidth: 0.15 });
+  // The next draft starts from what is in use.
+  const next = (await s.agent('POST', '/setup/drafts', {})).json.id;
+  assert.deepEqual((await s.progress(next)).proposal.likeness, { neckWidth: 0.15 });
+});
+
+test('the owner fits the model from points on a photo that stays in the page', { skip, timeout: 180_000 }, async (t) => {
+  const s = await studio(t);
+  const id = (await s.agent('POST', '/setup/drafts', {})).json.id;
+  const page = await openBrowser(t, chromium!);
+  await page.go(`http://127.0.0.1:${s.server.port}/#setup`);
+  await page.click('#setupbuild');
+  await page.click('#photofit summary');
+  // A blank picture stands in for a photo. Only where the points are placed matters.
+  await page.js(`(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 1000, height: 1000 });
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+    const files = new DataTransfer();
+    files.items.add(new File([blob], 'sample.png', { type: 'image/png' }));
+    const input = document.querySelector('#setupphoto');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
+  })()`);
+  await page.until('!document.querySelector("#setupmarks").hidden');
+  const points = [[500, 0], [500, 999], [372, 195], [628, 195], [411, 400], [589, 400], [405, 480], [595, 480], [468, 161], [532, 161], [500, 130], [500, 170]];
+  for (const [x, y] of points) {
+    await page.js(`(() => { const c = document.querySelector('#setupmarks'), r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('click', { clientX: r.left + ${x} * r.width / c.width, clientY: r.top + ${y} * r.height / c.height })); })()`);
+  }
+  await page.click('#setupfit');
+  await page.until('document.querySelector("#setup")?.innerText.includes("neck width")');
+  const proposal = (await s.progress(id)).proposal;
+  assert.ok(proposal.likeness.neckWidth > 0.08, JSON.stringify(proposal));
+  assert.ok(proposal.adjustments.shoulders > 0.09, JSON.stringify(proposal));
+  assert.deepEqual(proposal.measurements, {}, 'a photo never becomes a measurement');
+  await page.until('!!document.querySelector("#setupboth")');
   assert.deepEqual(page.errors, []);
 });

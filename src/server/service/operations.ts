@@ -78,7 +78,7 @@ export const operations: readonly Operation[] = [
     input: object({}), returns: ['version', 'instance_id', 'features', 'operations', 'limits', 'guidance'],
     run: (core) => ({
       version: API_VERSION, instance_id: core.meta<{ id: string }>('instance')!.id,
-      features: { list: true, watches: true, percentage_drops: true, webhooks: true, fit: nativeFit(core), setup: nativeFit(core), photo_fitting: false },
+      features: { list: true, watches: true, percentage_drops: true, webhooks: true, fit: nativeFit(core), setup: nativeFit(core), photo_fitting: nativeFit(core) },
       operations: available(core).map((op) => op.name),
       limits: {
         page_size: paging.limit.maximum,

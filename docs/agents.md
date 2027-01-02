@@ -116,6 +116,24 @@ Once [sizing has moved](#move-sizing-into-the-studio), an agent can walk you thr
 
 Estimates and visual adjustments change only the preview and the avatar, never your measurements. If your sizing or avatar changes while a draft is open, the draft goes stale and has to be started again.
 
+### Fit from a photo
+
+In the same panel, **Fit from a photo** compares points you mark on a photo with the same points on the mannequin. There are three views: body from the front, face from the front, and head and upper back from the side. All are optional. The photo is read by your browser tab and is never uploaded or saved. If it can't be read reliably, the panel says what to retake and your preview stays as it was.
+
+The result is approximate. It changes how the model looks and never your measurements, and a measured waist or hip wins over a photo. An avatar shaped this way may still be recognisably you.
+
+An agent can set the same controls with `likeness`, for example from a description you give. Each is a fraction between -0.15 and 0.15, where 0 is the mannequin and `null` removes it:
+
+| Control | Effect when positive |
+| --- | --- |
+| `neckWidth`, `neckLength` | Wider, longer neck, with the collar following |
+| `slope`, `upperBack` | More sloping shoulders, a rounder upper back |
+| `headWidth`, `headDepth`, `headHeight` | Larger head in that direction |
+| `jaw`, `nose` | Wider, stronger jaw; a more prominent nose |
+| `eyeSpacing`, `mouth` | Wider-set eyes, a wider mouth. Setting either, even to 0, adds shallow relief |
+
+The first four are about fit. The rest are face detail, which you can remove from the panel without changing the others. Likeness shows only on the adjustable mannequin, so a studio with its own `portrait.glb` needs `template: mannequin`.
+
 The avatar in use stays unless the draft chooses `template: mannequin`. Your own `portrait.glb` is never changed or deleted, and the review says so plainly before replacing it in the studio.
 
 ### Let the agent see previews
@@ -128,12 +146,12 @@ docker compose -f compose.yaml -f compose.preview.yaml up -d --build
 
 Pass both files on later `up` commands too, or put `COMPOSE_FILE=compose.yaml:compose.preview.yaml` in `.env`. Without Docker, set `FITTING_ROOM_CHROMIUM` to a Chromium binary.
 
-Then press **Let my agent see this preview** and give it the code. The code lasts ten minutes and only for that revision. The views are always the generic mannequin in your proposed shape, never your own avatar or photos. Your agent's model provider may receive them.
+Then press **Let my agent see this preview** and give it the code. The code lasts ten minutes and only for that revision. The views are always the generic mannequin in your proposed shape, never your own avatar or photos, and the head is plain unless you also agree to show your face detail. Your agent's model provider may receive them.
 
 | HTTP | MCP tool | What it does |
 | --- | --- | --- |
 | `GET /setup` | `get_setup_status` | The open draft and what is still missing |
-| `POST /setup/drafts`, `PATCH /setup/drafts/{id}` | `start_setup`, `update_setup` | Draft measurements, weight, preference, adjustments and template |
+| `POST /setup/drafts`, `PATCH /setup/drafts/{id}` | `start_setup`, `update_setup` | Draft measurements, weight, preference, adjustments, likeness and template |
 | `POST /setup/drafts/{id}/previews` | `build_avatar_preview` | Work out the shape |
 | `GET /setup/drafts/{id}` | `get_setup_progress` | Build status and the review link. No entered values |
 | `POST /setup/drafts/{id}/renders` | `render_avatar` | One view as a PNG, with the owner's code |

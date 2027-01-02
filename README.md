@@ -22,7 +22,7 @@ If a store blocks the reader, use a screenshot instead. The [studio guide](docs/
 
 ## Set it up with a coding agent
 
-Give your coding agent the [Fitting Room setup skill](skills/fitting-room-setup/SKILL.md). It starts the studio, asks before turning anything on and helps you record what you want, own and like. The [setup guide](docs/setup.md) explains what to expect.
+Give your coding agent the [Fitting Room setup skill](skills/fitting-room-setup/SKILL.md). It starts the studio, asks before turning anything on and helps you record what you want, own and like. It can also help shape the 3D model to your measurements, with optional approximate likeness from photos that stay in your browser. The [setup guide](docs/setup.md) explains what to expect.
 
 ## Add AI (optional)
 

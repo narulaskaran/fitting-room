@@ -46,7 +46,7 @@ import { refreshMark } from './watches.js';
 import { importPhoto } from './photos.js';
 import { initialize, savedShape, shelf, tryonIds } from './storage.js';
 import { initWeightPreview } from './weight.js';
-import { capture, frame, reshape, show } from './viewer.js';
+import { capture, frame, reshape, setLikeness, show } from './viewer.js';
 
 document.querySelectorAll<HTMLElement>('[data-icon]').forEach((el) => {
   el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon as IconName));
@@ -522,6 +522,7 @@ function basicGuide(item: LookItem): void {
 
 // ---------- Initial wiring ----------
 
+setLikeness(savedShape()?.likeness);
 reshape(cleanShape(savedShape()?.shape));
 initWeightPreview();
 if (profile.notesPending) void refreshNotes(ctx);
