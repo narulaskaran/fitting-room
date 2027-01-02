@@ -71,6 +71,13 @@ export const compactCanvas = (canvas: HTMLCanvasElement, w: number, h: number): 
 export const modal = (): HTMLDialogElement => byId<HTMLDialogElement>('modal');
 export const modalBody = (): HTMLElement => byId('contents');
 
+/** Call before waiting. The result says whether the person is still where they were. */
+export function staying(): () => boolean {
+  const open = modal().open;
+  const shown = modalBody().firstChild;
+  return () => (open ? modal().open && (shown ? shown.isConnected : !modalBody().firstChild) : !modal().open);
+}
+
 export function popup(title: string, html = ''): void {
   byId('title').textContent = title;
   modalBody().innerHTML = html;

@@ -1,10 +1,10 @@
 # Development
 
-Use Node.js 24. Install dependencies with `npm ci`. Run `npm test` to build TypeScript and run the test suite, or `npm run typecheck` for type checking. Run `npm run build` after TypeScript edits; refresh the browser and restart Node after server changes. `npm start` builds and serves the demo at http://127.0.0.1:4173; set `PORT` to choose another port. Python is only needed for model generation.
+Use Node.js 24. Install dependencies with `npm ci`. Run `npm test` to build TypeScript and run the test suite, or `npm run typecheck` for type checking. The browser test is skipped unless `FITTING_ROOM_CHROMIUM` points to a Chromium or headless shell binary. Set `FITTING_ROOM_CHROMIUM_NO_SANDBOX=1` only where Chromium's sandbox cannot start; the test loads nothing but its own local server. Run `npm run build` after TypeScript edits; refresh the browser and restart Node after server changes. `npm start` builds and serves the demo at http://127.0.0.1:4173; set `PORT` to choose another port. Python is only needed for model generation.
 
 Code map:
 
-- `src/shared/types.ts`, `html.ts` and `sizing.ts`: shared types, formatting and chart normalization/recommendations.
+- `src/shared/types.ts`, `html.ts`, `options.ts` and `sizing.ts`: shared types, formatting, option checks and chart normalization/recommendations.
 - `src/client/app.ts`: sidebar and studio wiring; `modals.ts`, `looks.ts`, `photos.ts`, `fitcheck.ts`, `body.ts`, `shared-list.ts` and `dom.ts`: modals, the list view, photo sampling, fit checks and measurement inputs.
 - `src/client/viewer.ts`: Three.js rendering, garment deformation and comparisons.
 - `src/client/fit.ts`: manual chart evaluation; `storage.ts`: browser storage and migration through `/api/store`.

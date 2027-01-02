@@ -22,6 +22,7 @@ import {
   optionsHtml,
   popup,
   proxyUrl,
+  staying,
   thumb,
   toast,
 } from './dom.js';
@@ -332,22 +333,27 @@ export function openMeasurements(ctx: ModalContext, after?: () => void): void {
 }
 
 export async function openShortlist(ctx: ModalContext): Promise<void> {
+  const stay = staying();
   // The demo has no shared list. With one, its wanted pieces replace the wishlist read from files.
   const state = ctx.hasList()
     ? await fetch('/api/studio/list', { headers: { 'X-Studio': '1' } })
         .then((r) => (r.ok ? (r.json() as Promise<{ started: boolean }>) : null))
         .catch(() => null)
     : null;
-  const wishlist = (state?.started ? [] : ctx.profile.wishlist || []).filter(
+  // Without an answer, the wishlist from files could be out of date, so it is not shown.
+  const unknown = ctx.hasList() && !state;
+  const wishlist = (state?.started || unknown ? [] : ctx.profile.wishlist || []).filter(
     (w) => w.name?.trim() || /^https?:\/\//i.test(w.url),
   );
   const list = (await shelf('getAll', undefined, 'products')).sort((a, b) => b.updatedAt - a.updatedAt);
   const checks = ctx.getChecks();
+  if (!stay()) return;
 
   const listContext = { fetchProduct: ctx.fetchProduct, showChecked: () => void openShortlist(ctx) };
   popup(
     'Considering',
     (ctx.hasList() ? tabs('checked') : '') +
+    (unknown ? '<p class="warn" role="alert">Your list could not be checked, so wanted pieces are not shown. <button class="link" id="retrywishes">Try again</button></p>' : '') +
     (list.length
       ? `<p>Pieces you have checked. Size suggestions update as your measurements and fit checks change.</p>` +
         list
@@ -382,6 +388,8 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
   );
 
   wireTabs(listContext);
+  const retry = maybeById('retrywishes');
+  if (retry) retry.onclick = () => void openShortlist(ctx);
   modalBody()
     .querySelectorAll<HTMLButtonElement>('[data-keep]')
     .forEach((b) => {

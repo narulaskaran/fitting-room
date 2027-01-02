@@ -7,7 +7,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "start": "npm run build && node dist/server/serve.js",
-    "test": "npm run build && node --test dist/tests/fit.test.js dist/tests/sizing.test.js dist/tests/store.test.js dist/tests/privacy.test.js dist/tests/boundary.test.js dist/tests/list.test.js dist/tests/access.test.js dist/tests/review.test.js"
+    "test": "npm run build && node --test dist/tests/fit.test.js dist/tests/sizing.test.js dist/tests/store.test.js dist/tests/privacy.test.js dist/tests/boundary.test.js dist/tests/list.test.js dist/tests/access.test.js dist/tests/review.test.js dist/tests/options.test.js dist/tests/ui.test.js"
   },
   "private": true,
   "type": "module",

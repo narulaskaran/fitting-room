@@ -1216,3 +1216,19 @@ dialog .checks input {
 #sharedlist input[type='search'] {
   width: 100%;
 }
+dialog fieldset {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.option {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.option textarea {
+  margin: 4px 0;
+}

@@ -287,9 +287,11 @@ test('the studio keeps its own list while agents stay shut out', async (t) => {
     assert.equal((await send('POST', '/api/studio/list', headers)).status, 403);
   }
   assert.deepEqual((await send('GET', '/api/studio/list', own)).json.started, false);
-  assert.equal((await send('POST', '/api/studio/list', own)).json.started, true);
+  assert.equal((await send('POST', '/api/studio/list', own)).status, 405);
+  // Only the pages' own commands are offered here.
+  for (const path of ['/api/studio/capabilities', '/api/studio/openapi.json']) assert.equal((await send('GET', path, own)).status, 404, path);
   const made = await write('POST', '/items', { name: 'Plain Tee' }, { 'X-Client-Id': 'someone-else' });
-  assert.equal(made.status, 201);
+  assert.equal(made.status, 201, 'the first piece starts the list');
   assert.equal((await send('GET', '/api/v1/items')).json.error.code, 'agents_off', 'starting a list lets nobody else in');
   const path = '/items/' + made.json.id;
   const read = (await send('GET', '/api/studio' + path, own)).json;
@@ -304,7 +306,6 @@ test('the studio keeps its own list while agents stay shut out', async (t) => {
   assert.equal((await write('PATCH', path, { wanted: true }, { 'If-Match': '"2"' })).status, 200);
   const after = (await send('GET', '/api/studio' + path, own)).json;
   assert.deepEqual([after.liked, after.wanted], [true, true]);
-  assert.equal((await send('GET', '/api/studio/openapi.json', own)).status, 404);
 });
 
 test('a studio with older records cannot start a list from the page, and the demo has none', async (t) => {
@@ -313,9 +314,28 @@ test('a studio with older records cannot start a list from the page, and the dem
   const own = { 'Content-Type': 'application/json', 'X-Studio': '1' };
   assert.equal((await studio.send('PUT', '/api/store/tryons/1', own, JSON.stringify({ data: [0, 'Sample Co', 'Plain Tee', 'M', 'liked'], updated: 1 }))).status, 200);
   assert.deepEqual((await studio.send('GET', '/api/studio/list', own)).json, { started: false, older: ['saved try-ons'] });
-  const refused = await studio.send('POST', '/api/studio/list', own);
+  const refused = await studio.send('POST', '/api/studio/items', { ...own, 'Idempotency-Key': 'first' }, '{"name":"Idea Coat"}');
   assert.deepEqual([refused.status, refused.json.error.code], [409, 'review_first']);
+  assert.deepEqual((await studio.send('GET', '/api/studio/list', own)).json.started, false);
 
   const demo = await startStudio(t, scratch(t), false);
   for (const path of ['/api/studio/list', '/api/studio/items']) assert.equal((await demo.send('GET', path, own)).status, 404, path);
+});
+
+test('a refused first piece starts nothing', async (t) => {
+  const dir = scratch(t);
+  const { send } = await startStudio(t, dir);
+  const own = { 'Content-Type': 'application/json', 'X-Studio': '1' };
+  const db = new DatabaseSync(join(dir, 'studio.db'));
+  t.after(() => db.close());
+  const create = (body: string, key: string) => send('POST', '/api/studio/items', { ...own, 'Idempotency-Key': key }, body);
+  for (const [n, body] of ['{}', '{"name":" "}', '{"name":"Plain Tee","url":"ftp://example.com/"}', '{"name":"Plain Tee","price":1}', '{"name":"Plain Tee","options":{"Size":"M","size ":"L"}}'].entries()) {
+    assert.equal((await create(body, 'bad-' + n)).status, 400, body);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'svc_%'").get()!.n, 0, body);
+    assert.deepEqual((await send('GET', '/api/studio/list', own)).json, { started: false, older: [] });
+    assert.equal((await send('GET', '/profile', own)).status, 204);
+  }
+  // The same process can still start it afterwards.
+  assert.equal((await create('{"name":"Plain Tee"}', 'good')).status, 201);
+  assert.equal((await send('GET', '/api/studio/items', own)).json.items.length, 1);
 });

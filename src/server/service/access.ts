@@ -22,14 +22,15 @@ export function olderRecords(dir: string, db: DatabaseSync, notesDir = join(dir,
 
 /** Starts an empty list, unless older records would be left behind. Agents stay shut out. */
 export function startList(core: Core, older: () => string[]): void {
-  if (listStarted(core)) return;
-  const found = older();
-  if (found.length) {
-    throw new ServiceError(409, 'review_first', `This studio already has clothing records (${found.join(', ')}). Review them first with list-review.js plan. Nothing was changed.`);
-  }
+  // Checked and started under one write lock, so nothing can appear in between.
   core.transaction(() => {
+    if (listStarted(core)) return;
+    const found = older();
+    if (found.length) {
+      throw new ServiceError(409, 'review_first', `This studio already has clothing records (${found.join(', ')}). Review them first with list-review.js plan. Nothing was changed.`);
+    }
     core.install();
-    if (!listStarted(core)) core.setMeta('cutover.list', { from: 'empty', at: core.iso() });
+    core.setMeta('cutover.list', { from: 'empty', at: core.iso() });
   });
 }
 

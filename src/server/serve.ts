@@ -49,7 +49,7 @@ const CLIENT_MODULES = [
   'weight.js',
 ] as const;
 
-const SHARED_MODULES = ['html.js', 'sizing.js', 'types.js', 'weight.js'] as const;
+const SHARED_MODULES = ['html.js', 'options.js', 'sizing.js', 'types.js', 'weight.js'] as const;
 
 const THREE_JSM_MODULES = [
   'loaders/GLTFLoader.js',
@@ -132,7 +132,7 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
 
   if (list && store && path.startsWith('/api/studio/')) {
     if (path === '/api/studio/list') studioStart(list, req, res, () => olderRecords(personal, store.db, process.env.FITTING_ROOM_NOTES_DIR || undefined));
-    else void apiRoute(list, req, res, true);
+    else void apiRoute(list, req, res, () => olderRecords(personal, store.db, process.env.FITTING_ROOM_NOTES_DIR || undefined));
     return;
   }
 

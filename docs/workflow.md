@@ -8,7 +8,7 @@ Paste a product link into **Thinking of buying something?**, or paste or drop a 
 
 ## Your list
 
-With a data directory, **Considering → My list** keeps pieces you want, own or like, apart from the pages you checked. **Save to list** on a checked page or **Add by name** opens an editor; nothing is ticked for you, and saving never opens the link. Search and filter by Wanted, Owned and Liked, and archive what you no longer want to see. If someone else changed a piece while you were editing it, your edits are kept and you are asked to save again.
+With a data directory, **Considering → My list** keeps pieces you want, own or like, apart from the pages you checked. **Save to list** on a checked page or **Add by name** opens an editor; nothing is ticked for you, and saving never opens the link. The first piece you save starts the list. Search and filter by Wanted, Owned and Liked, and archive what you no longer want to see. If someone else changed a piece while you were editing it, your edits are kept and you are asked to save again.
 
 If the studio already has clothing records, [review them](agents.md#bring-in-older-records) before starting a list. The demo has no list.
 

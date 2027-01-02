@@ -74,16 +74,29 @@ function run(core: Core, op: Operation, call: Call, args: unknown): Row {
 function admitStudio(req: IncomingMessage): void {
   if (req.headers['x-studio'] !== '1' || !sameSite(req.headers)) throw new ServiceError(403, 'origin_rejected', 'Requests from other websites are not accepted');
 }
-function allowStudio(core: Core): void {
+/** What the studio's pages may run. A new command is not offered to them until it is added here. */
+const studioOperations = new Set(['search_items', 'get_item', 'create_item', 'update_item']);
+
+/** Only a first piece starts the list, and only together with it: a refused one leaves nothing behind. */
+function runStudio(core: Core, op: Operation, call: Call, args: unknown, older: () => string[]): Row {
+  if (op.name === 'create_item') {
+    return core.transaction(() => {
+      startList(core, older);
+      return execute(core, op.name, call, args);
+    });
+  }
   if (!listStarted(core)) throw new ServiceError(409, 'not_started', 'The shared list has not been started');
+  return execute(core, op.name, call, args);
 }
 
-/** Whether there is a list yet, and starting one. Older records must be reviewed first. */
+/** Whether there is a list yet, and what would have to be reviewed first. */
 export function studioStart(core: Core, req: IncomingMessage, res: ServerResponse, older: () => string[]): void {
   try {
     admitStudio(req);
-    if (req.method === 'POST') startList(core, older);
-    else if (req.method !== 'GET') throw new ServiceError(405, 'method_not_allowed', 'Use GET or POST');
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      throw new ServiceError(405, 'method_not_allowed', 'Use GET');
+    }
     const started = listStarted(core);
     sendJson(res, 200, { started, older: started ? [] : older() });
     req.resume();
@@ -104,15 +117,16 @@ function label(value: unknown, name: string, max: number): string | undefined {
 
 const routes = operations.map((op) => ({ op, pattern: new RegExp('^' + op.path.replace('{id}', '([\\w-]{1,80})') + '$') }));
 
-export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResponse, studio = false): Promise<void> {
+/** With `older`, this answers the studio's own pages instead of agents. */
+export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResponse, older?: () => string[]): Promise<void> {
+  const studio = Boolean(older);
   try {
-    const gate = studio ? allowStudio : allow;
     if (studio) admitStudio(req);
     else admit(core, req);
-    if (studio) gate(core);
     const url = new URL(req.url!, 'http://localhost');
     const path = url.pathname.replace(studio ? /^\/api\/studio/ : /^\/api\/v1/, '');
-    const found = !studio && path === '/openapi.json' ? [] : routes.filter((r) => r.pattern.test(path));
+    const offered = studio ? routes.filter((r) => studioOperations.has(r.op.name)) : routes;
+    const found = !studio && path === '/openapi.json' ? [] : offered.filter((r) => r.pattern.test(path));
     const methods = !studio && path === '/openapi.json' ? ['GET'] : found.map((r) => r.op.method);
     if (!methods.length) throw new ServiceError(404, 'unknown_route', 'No such operation');
     if (!methods.some((m) => m === req.method)) {
@@ -135,9 +149,8 @@ export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResp
       if (!op.revision || !number) throw new ServiceError(400, 'invalid_input', op.revision ? 'If-Match: send the quoted revision from the ETag' : 'If-Match: only edits take a revision', { field: 'If-Match' });
       call.expectedRevision = Number(number[1]);
     }
-    // Access may have been switched off while the body was arriving, so look again right before running.
-    gate(core);
-    const result = execute(core, op.name, call, id ? { ...body, id } : body);
+    const args = id ? { ...body, id } : body;
+    const result = older ? runStudio(core, op, call, args, older) : run(core, op, call, args);
     sendJson(res, op.method === 'POST' && !result.replayed ? 201 : 200, result, {
       // A replayed receipt names an old revision, so it is not the current tag.
       ...(typeof result.revision === 'number' && !result.replayed ? { ETag: `"${result.revision}"` } : {}),

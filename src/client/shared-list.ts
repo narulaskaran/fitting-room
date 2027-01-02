@@ -1,7 +1,8 @@
 // The shared clothing list inside Considering. The server owns the records, so
 // every open reads them again and a save never overwrites a change made elsewhere.
 import { escapeHtml } from '../shared/html.js';
-import { byId, maybeById, modal, modalBody, popup, toast } from './dom.js';
+import { optionsFrom, type OptionRow, rowsOf } from '../shared/options.js';
+import { byId, maybeById, modal, modalBody, popup, staying, toast } from './dom.js';
 
 export interface Item {
   id: string;
@@ -57,22 +58,37 @@ type Fields = Omit<Item, 'id' | 'revision' | 'activity'>;
 const blank: Fields = { name: '', brand: null, category: null, url: null, options: {}, size_hint: null, note: null, wanted: false, owned: null, liked: false, archived: false };
 
 interface Draft {
+  /** Tells this editor's form apart from any other. */
+  token: string;
   id: string | null;
   /** What the person started from, to send only what they changed. */
   base: Fields;
   revision: number;
   values: Fields;
-  /** One key per distinct change, reused only to retry that exact change. */
-  sent?: { body: string; key: string };
+  /** The option rows as typed, which may not be savable yet. */
+  rows: OptionRow[];
+  /** One key per exact request, reused only to retry that same one. */
+  sent?: { content: string; allow: boolean; key: string };
+  saving: boolean;
+  /** What to tell the person above the form. */
+  notice: string;
+  duplicate: boolean;
+  activity?: Item['activity'];
 }
 
 /** Kept while the page is open, so closing the dialog loses nothing. */
 let draft: Draft | null = null;
 
 const fieldsOf = (item: Partial<Item>): Fields => Object.fromEntries(Object.keys(blank).map((k) => [k, item[k as keyof Fields] ?? blank[k as keyof Fields]])) as unknown as Fields;
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const ordered = (v: unknown): unknown => (v && typeof v === 'object' ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)) : v);
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
 const changed = (d: Draft): Partial<Fields> => Object.fromEntries(Object.entries(d.values).filter(([k, v]) => !same(v, d.base[k as keyof Fields])));
-const dirty = (): boolean => Boolean(draft && Object.keys(changed(draft)).length);
+/** Rows that cannot be saved yet are still the person's work. */
+const rowError = (d: Draft): string | null => (same(d.rows, rowsOf(d.values.options)) ? null : optionsFrom(d.rows).error);
+const dirty = (): boolean => Boolean(draft && (Object.keys(changed(draft)).length || rowError(draft)));
+const start = (id: string | null, base: Fields, values: Fields, revision: number, activity?: Item['activity']): Draft => ({
+  token: newKey(), id, base, values, revision, activity, rows: rowsOf(values.options), saving: false, notice: '', duplicate: false,
+});
 
 // ---------- List ----------
 
@@ -82,7 +98,7 @@ let cursor: string | null = null;
 let view = 0;
 
 const categories: Array<[string, string]> = [['', 'Not set'], ['tops', 'Tops'], ['pants', 'Pants'], ['shorts', 'Shorts'], ['shoes', 'Shoes'], ['other', 'Other']];
-const optionText = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => `${k}: ${v}`).join('\n');
+const optionText = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => `${k}: ${v}`).join(', ');
 const flags = (i: Item): string => [i.wanted && 'Wanted', i.owned === true && 'Owned', i.owned === false && 'Not owned', i.liked && 'Liked', i.archived && 'Archived'].filter(Boolean).join(' · ');
 export const tabs = (active: 'checked' | 'list'): string =>
   `<div class="tabs" role="group" aria-label="Considering"><button class="outline" data-view="checked" aria-pressed="${active === 'checked'}">Checked pages</button><button class="outline" data-view="list" aria-pressed="${active === 'list'}">My list</button></div>`;
@@ -154,14 +170,17 @@ function rows(ctx: ListContext): void {
 
 /** True when the list can be used. Otherwise says why, such as older records waiting for a review. */
 async function ready(ctx: ListContext): Promise<boolean> {
+  const stay = staying();
   try {
     const state = await api<{ started: boolean; older: string[] }>('GET', '/list');
+    if (!stay()) return false;
     if (state.started || !state.older.length) return true;
     popup(
       'Considering',
       `${tabs('list')}<p class="warn">This studio already has clothing records (${escapeHtml(state.older.join(', '))}). Review them before starting a list, so none are left behind. The guide is in <code>docs/agents.md</code> under “Bring in older records”.</p>`,
     );
   } catch (error) {
+    if (!stay()) return false;
     popup('Considering', `${tabs('list')}<p class="warn" role="alert">${escapeHtml(messageOf(error))}</p><button class="outline wide" id="retrylist">Try again</button>`);
     byId('retrylist').onclick = () => void openList(ctx);
   }
@@ -170,12 +189,17 @@ async function ready(ctx: ListContext): Promise<boolean> {
 }
 
 export async function openList(ctx: ListContext): Promise<void> {
-  if (!(await ready(ctx))) return;
+  const stay = staying();
+  if (!(await ready(ctx)) || !stay()) return;
   const box = (name: 'wanted' | 'owned' | 'liked' | 'archived', label: string) => `<label class="check"><input type="checkbox" data-filter="${name}" ${filters[name] ? 'checked' : ''}> ${label}</label>`;
   popup(
     'Considering',
     `${tabs('list')}<div id="sharedlist">
-    ${draft && dirty() ? `<p class="warn">You have unsaved changes to “${escapeHtml(draft.values.name || 'a new piece')}”. <button class="link" id="resume">Resume</button> <button class="link" id="discard">Discard</button></p>` : ''}
+    ${
+      draft && (draft.saving || dirty())
+        ? `<p class="warn">${draft.saving ? 'Still saving' : 'You have unsaved changes to'} “${escapeHtml(draft.values.name || 'a new piece')}”. <button class="link" id="resume">Open</button>${draft.saving ? '' : ' <button class="link" id="discard">Discard</button>'}</p>`
+        : ''
+    }
     <input id="listsearch" type="search" placeholder="Search name or brand" aria-label="Search your list" value="${escapeHtml(filters.q)}">
     <div class="checks">${box('wanted', 'Wanted')}${box('owned', 'Owned')}${box('liked', 'Liked')}${box('archived', 'Archived only')}</div>
     <button class="outline wide" id="addname">Add by name</button>
@@ -196,10 +220,12 @@ export async function openList(ctx: ListContext): Promise<void> {
         }),
     );
   byId('addname').onclick = () => void add(ctx, {});
-  if (draft && dirty()) {
-    byId('resume').onclick = () => form(ctx);
-    byId('discard').onclick = () => {
-      draft = null;
+  const resume = maybeById('resume');
+  if (resume) resume.onclick = () => (draft ? form(ctx) : void openList(ctx));
+  const discard = maybeById('discard');
+  if (discard) {
+    discard.onclick = () => {
+      if (!draft?.saving) draft = null;
       void openList(ctx);
     };
   }
@@ -214,133 +240,187 @@ window.addEventListener('focus', () => onFocus?.());
 
 // ---------- Editor ----------
 
+const showing = (d: Draft): boolean => modal().open && maybeById('itemform')?.dataset.draft === d.token;
+
+/** A save in progress, or unsaved work the person wants to keep, comes before opening anything else. */
+function held(ctx: ListContext): boolean {
+  if (draft?.saving) toast('Still saving your last change.');
+  else if (!dirty() || confirm('Discard your other unsaved changes?')) return false;
+  form(ctx);
+  return true;
+}
+
 /** A new piece, typed in or taken from a checked page. Nothing is ticked for the person. */
 export async function add(ctx: ListContext, from: Partial<Fields>): Promise<void> {
-  if (dirty() && !confirm('Discard your other unsaved changes?')) return form(ctx);
-  if (!(await ready(ctx))) return;
-  draft = { id: null, base: blank, revision: 0, values: { ...blank, ...from } };
+  if (held(ctx)) return;
+  const stay = staying();
+  if (!(await ready(ctx)) || !stay()) return;
+  draft = start(null, blank, { ...blank, ...from }, 0);
   form(ctx);
 }
 
 async function edit(ctx: ListContext, item: Item): Promise<void> {
-  if (draft?.id === item.id && dirty()) return form(ctx);
-  if (dirty() && !confirm('Discard your other unsaved changes?')) return;
+  if (draft?.id === item.id && (draft.saving || dirty())) return form(ctx);
+  if (held(ctx)) return;
+  const stay = staying();
   try {
     const latest = await api<Item>('GET', '/items/' + item.id);
-    draft = { id: latest.id, base: fieldsOf(latest), revision: latest.revision, values: fieldsOf(latest) };
-    form(ctx, latest.activity);
+    if (!stay()) return;
+    draft = start(latest.id, fieldsOf(latest), fieldsOf(latest), latest.revision, latest.activity);
+    form(ctx);
   } catch (error) {
     toast(messageOf(error));
   }
 }
 
-function read(): Fields {
-  const value = (id: string): string | null => byId<HTMLInputElement>(id).value.trim() || null;
-  const owned = byId<HTMLSelectElement>('f-owned').value;
-  return {
-    name: value('f-name') ?? '',
-    brand: value('f-brand'),
-    category: value('f-category'),
-    url: value('f-url'),
-    options: Object.fromEntries(
-      byId<HTMLTextAreaElement>('f-options')
-        .value.split('\n')
-        .flatMap((line) => {
-          const m = line.match(/^\s*([^:]+?)\s*:\s*(.+?)\s*$/);
-          return m ? [[m[1], m[2]]] : [];
-        }),
-    ),
-    size_hint: value('f-size'),
-    note: value('f-note'),
-    wanted: byId<HTMLInputElement>('f-wanted').checked,
-    owned: owned === '' ? null : owned === 'yes',
-    liked: byId<HTMLInputElement>('f-liked').checked,
-    archived: draft!.values.archived,
-  };
-}
-
-function form(ctx: ListContext, activity?: Item['activity'], notice = ''): void {
+/** Draws the draft. Only a field the person actually edits is written back, so the rest stays exactly as stored. */
+function form(ctx: ListContext): void {
   const d = draft!;
   const v = d.values;
-  const input = (id: string, label: string, value: string | null, extra = '') => `<label>${label}<input id="${id}" value="${escapeHtml(value ?? '')}" ${extra}></label>`;
-  const check = (id: string, label: string, on: boolean) => `<label class="check"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`;
+  const off = d.saving ? 'disabled' : '';
+  const input = (key: string, label: string, extra = '') => `<label>${label}<input data-field="${key}" ${extra}></label>`;
+  const check = (key: string, label: string) => `<label class="check"><input type="checkbox" data-flag="${key}"> ${label}</label>`;
+  const pick = (key: string, label: string, choices: Array<[string, string]>) => `<label>${label}<select data-field="${key}">${choices.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>`;
   popup(
     d.id ? 'Edit piece' : 'Add to your list',
-    `${notice}<form id="itemform">
-    ${input('f-name', 'Name', v.name, 'required maxlength="200"')}
-    ${input('f-brand', 'Brand', v.brand, 'maxlength="200"')}
-    <div class="checks">${check('f-wanted', 'Wanted', v.wanted)}${check('f-liked', 'Liked', v.liked)}</div>
-    <label>Do you own it?<select id="f-owned">${[['', 'Not said'], ['yes', 'Yes'], ['no', 'No']].map(([k, l]) => `<option value="${k}" ${k === (v.owned === null ? '' : v.owned ? 'yes' : 'no') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label>Kind<select id="f-category">${categories.map(([k, l]) => `<option value="${k}" ${k === (v.category ?? '') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    ${input('f-url', 'Link', v.url, 'type="url" maxlength="2048"')}
-    <label>Chosen options, one per line like “Color: Blue”<textarea id="f-options" rows="3">${escapeHtml(optionText(v.options))}</textarea></label>
-    ${input('f-size', 'Size hint', v.size_hint, 'maxlength="80"')}
-    <label>Note, visible to connected agents<textarea id="f-note" rows="3" maxlength="2000">${escapeHtml(v.note ?? '')}</textarea></label>
-    <button class="primary wide">Save</button></form>
-    ${d.id ? `<button class="outline wide" id="archive">${v.archived ? 'Restore' : 'Archive'}</button>` : ''}
-    <button class="outline wide" id="backlist">Back to list</button>
-    ${activity?.length ? `<details><summary>Activity</summary>${activity.map((a) => `<p><small>${escapeHtml(`${new Date(a.at).toLocaleString()} · ${a.operation} by ${a.client} (${a.source}): ${Object.keys(a.fields).join(', ')}`)}</small></p>`).join('')}</details>` : ''}`,
+    `${d.notice ? `<p class="warn" role="alert">${escapeHtml(d.notice)}${d.duplicate ? ' <button class="link" id="anyway">Save anyway</button>' : ''}</p>` : ''}
+    <form id="itemform" data-draft="${d.token}"><fieldset ${off}>
+    ${input('name', 'Name', 'required maxlength="200"')}
+    ${input('brand', 'Brand', 'maxlength="200"')}
+    <div class="checks">${check('wanted', 'Wanted')}${check('liked', 'Liked')}</div>
+    ${pick('owned', 'Do you own it?', [['', 'Not said'], ['yes', 'Yes'], ['no', 'No']])}
+    ${pick('category', 'Kind', categories)}
+    ${input('url', 'Link', 'type="url" maxlength="2048"')}
+    <div class="options" role="group" aria-label="Chosen options"><strong>Chosen options</strong>
+    ${d.rows.map((_, n) => `<div class="option"><textarea rows="1" data-row="${n}" data-part="name" aria-label="Option name" placeholder="Color"></textarea><textarea rows="1" data-row="${n}" data-part="value" aria-label="Option value" placeholder="Blue"></textarea><button type="button" class="link" data-remove="${n}">Remove</button></div>`).join('')}
+    <button type="button" class="outline" id="addoption">Add option</button></div>
+    ${input('size_hint', 'Size hint', 'maxlength="80"')}
+    <label>Note, visible to connected agents<textarea data-field="note" rows="3" maxlength="2000"></textarea></label>
+    </fieldset>
+    <button class="primary wide" ${off}>${d.saving ? 'Saving…' : 'Save'}</button></form>
+    ${d.id ? `<button class="outline wide" id="archive" ${off}>${d.base.archived ? 'Restore' : 'Archive'}</button>` : ''}
+    <button class="outline wide" id="backlist" ${off}>Back to list</button>
+    ${d.activity?.length ? `<details><summary>Activity</summary>${d.activity.map((a) => `<p><small>${escapeHtml(`${new Date(a.at).toLocaleString()} · ${a.operation} by ${a.client} (${a.source}): ${Object.keys(a.fields).join(', ')}`)}</small></p>`).join('')}</details>` : ''}`,
   );
-  const keep = () => (d.values = read());
-  byId('itemform').oninput = keep;
+  const owned = v.owned === null ? '' : v.owned ? 'yes' : 'no';
+  modalBody()
+    .querySelectorAll<HTMLInputElement>('[data-field]')
+    .forEach((el) => {
+      const key = el.dataset.field as 'name' | 'brand' | 'url' | 'category' | 'owned' | 'size_hint' | 'note';
+      el.value = key === 'owned' ? owned : (v[key] ?? '');
+      el.oninput = () => {
+        const text = el.value.trim() ? el.value : null;
+        if (key === 'owned') v.owned = el.value ? el.value === 'yes' : null;
+        else if (key === 'name') v.name = text ?? '';
+        else v[key] = text;
+      };
+    });
+  modalBody()
+    .querySelectorAll<HTMLInputElement>('[data-flag]')
+    .forEach((el) => {
+      const key = el.dataset.flag as 'wanted' | 'liked';
+      el.checked = v[key];
+      el.onchange = () => (v[key] = el.checked);
+    });
+  const rowsChanged = () => {
+    const { options } = optionsFrom(d.rows);
+    if (options) v.options = options;
+  };
+  modalBody()
+    .querySelectorAll<HTMLTextAreaElement>('[data-row]')
+    .forEach((el) => {
+      const row = d.rows[Number(el.dataset.row)];
+      const part = el.dataset.part as 'name' | 'value';
+      el.value = row[part];
+      el.oninput = () => {
+        row[part] = el.value;
+        rowsChanged();
+      };
+    });
+  modalBody()
+    .querySelectorAll<HTMLButtonElement>('[data-remove]')
+    .forEach(
+      (b) =>
+        (b.onclick = () => {
+          d.rows.splice(Number(b.dataset.remove), 1);
+          rowsChanged();
+          form(ctx);
+        }),
+    );
+  byId('addoption').onclick = () => {
+    d.rows.push({ name: '', value: '' });
+    form(ctx);
+  };
   byId('itemform').onsubmit = (e) => {
     e.preventDefault();
-    keep();
     void save(ctx);
   };
   byId('backlist').onclick = () => void openList(ctx);
+  const anyway = maybeById('anyway');
+  if (anyway) anyway.onclick = () => void save(ctx, { allowDuplicate: true });
   const archive = maybeById('archive');
   if (archive) {
-    archive.onclick = () => {
-      keep();
-      d.values.archived = !d.values.archived;
-      void save(ctx);
-    };
+    // Part of this one request only, so a later Save never archives by surprise.
+    archive.onclick = () => void save(ctx, { archived: !d.base.archived });
   }
 }
 
-async function save(ctx: ListContext, allowDuplicate = false): Promise<void> {
+async function save(ctx: ListContext, { allowDuplicate = false, archived }: { allowDuplicate?: boolean; archived?: boolean } = {}): Promise<void> {
   const d = draft!;
-  const fields = d.id ? changed(d) : Object.fromEntries(Object.entries(changed(d)).filter(([, v]) => v !== null));
+  if (d.saving) return;
+  d.duplicate = false;
+  const invalid = rowError(d);
+  if (invalid) {
+    d.notice = invalid;
+    return form(ctx);
+  }
+  const fields: Partial<Fields> = d.id ? { ...changed(d), ...(archived === undefined ? {} : { archived }) } : Object.fromEntries(Object.entries(changed(d)).filter(([, v]) => v !== null));
   if (d.id && !Object.keys(fields).length) {
     draft = null;
     return openList(ctx);
   }
-  const body = JSON.stringify([fields, d.revision, allowDuplicate]);
-  // The same change after a lost reply keeps its key, so it cannot be saved twice.
-  if (d.sent?.body !== body) d.sent = { body, key: newKey() };
+  // A retry after a lost reply must be the very same request, override included, or it could save twice.
+  const content = JSON.stringify([fields, d.revision]);
+  const allow = allowDuplicate || Boolean(d.sent?.content === content && d.sent.allow);
+  if (d.sent?.content !== content || d.sent.allow !== allow) d.sent = { content, allow, key: newKey() };
+  const headers = { 'Idempotency-Key': d.sent.key };
+  d.saving = true;
+  d.notice = '';
+  form(ctx);
   try {
-    const headers = { 'Idempotency-Key': d.sent.key };
     if (d.id) await api('PATCH', '/items/' + d.id, fields, { ...headers, 'If-Match': `"${d.revision}"` });
-    else {
-      // A filter left on must not hide the new piece.
-      Object.assign(filters, { q: '', wanted: false, owned: false, liked: false, archived: false });
-      // The first saved piece is what starts the list.
-      await api('POST', '/list');
-      await api('POST', '/items', { ...fields, ...(allowDuplicate ? { allow_duplicate: true } : {}) }, headers);
-    }
-    if (draft === d) draft = null;
-    toast('Saved to your list');
-    await openList(ctx);
+    else await api('POST', '/items', { ...fields, ...(allow ? { allow_duplicate: true } : {}) }, headers);
   } catch (error) {
-    if (draft !== d) return;
-    if (error instanceof ApiError && error.code === 'revision_conflict' && d.id) return conflict(ctx, d);
-    if (error instanceof ApiError && error.code === 'possible_duplicate') {
-      form(ctx, undefined, `<p class="warn" role="alert">A similar piece is already on your list. Search for it, or save this one as well. <button class="link" id="anyway">Save anyway</button></p>`);
-      byId('anyway').onclick = () => void save(ctx, true);
-      return;
+    if (error instanceof ApiError && error.code === 'revision_conflict' && d.id) await conflict(d);
+    else if (error instanceof ApiError && error.code === 'possible_duplicate') {
+      d.duplicate = true;
+      d.notice = 'A similar piece is already on your list. Search for it, or save this one as well.';
+    } else d.notice = messageOf(error) + ' Your changes are still here.';
+    d.saving = false;
+    // Only redraw where the person is still looking at this piece.
+    if (showing(d)) form(ctx);
+    else {
+      toast('A change to your list was not saved. It is kept under My list.');
+      if (listShowing()) void openList(ctx);
     }
-    form(ctx, undefined, `<p class="warn" role="alert">${escapeHtml(messageOf(error))} Your changes are still here.</p>`);
+    return;
   }
+  const here = showing(d);
+  if (draft === d) draft = null;
+  // A filter left on must not hide a new piece.
+  if (!d.id) Object.assign(filters, { q: '', wanted: false, owned: false, liked: false, archived: false });
+  toast('Saved to your list');
+  if (here || listShowing()) await openList(ctx);
 }
 
 /** Someone else saved first. Keep the person's own edits on top of theirs, and let them decide. */
-async function conflict(ctx: ListContext, d: Draft): Promise<void> {
+async function conflict(d: Draft): Promise<void> {
   let latest: Item;
   try {
     latest = await api<Item>('GET', '/items/' + d.id);
   } catch (error) {
-    return form(ctx, undefined, `<p class="warn" role="alert">${escapeHtml(messageOf(error))} Your changes are still here.</p>`);
+    d.notice = messageOf(error) + ' Your changes are still here.';
+    return;
   }
   const mine = changed(d);
   const theirs = fieldsOf(latest);
@@ -349,9 +429,7 @@ async function conflict(ctx: ListContext, d: Draft): Promise<void> {
   d.base = theirs;
   d.revision = latest.revision;
   d.values = { ...theirs, ...mine };
-  form(
-    ctx,
-    latest.activity,
-    `<p class="warn" role="alert">This piece changed elsewhere. Your edits are kept on top of the new version.${clashes.map((k) => `<br>${escapeHtml(k.replace('_', ' '))} is now “${escapeHtml(describe(theirs[k as keyof Fields]))}” there.`).join('')}<br>Check it, then save again.</p>`,
-  );
+  d.activity = latest.activity;
+  if (!('options' in mine)) d.rows = rowsOf(theirs.options);
+  d.notice = `This piece changed elsewhere. Your edits are kept on top of the new version.${clashes.map((k) => ` ${k.replace('_', ' ')} is now “${describe(theirs[k as keyof Fields])}” there.`).join('')} Check it, then save again.`;
 }
