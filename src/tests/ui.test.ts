@@ -137,3 +137,40 @@ test('an unanswered list check shows a warning, not an old wishlist', { skip, ti
   await page.see('Old Wish');
   assert.deepEqual(page.errors, []);
 });
+
+test('the studio names the watches an edit would pause and asks first', { skip, timeout: 90_000 }, async (t) => {
+  const dir = scratch(t);
+  const studio = await startStudio(t, dir);
+  assert.equal(access(dir, 'on').status, 0);
+  const agent = async (method: string, path: string, body?: object, extra: Record<string, string> = {}) => {
+    const headers = { 'Content-Type': 'application/json', 'X-Client-Id': 'agent-a', 'Idempotency-Key': 'k' + Math.random().toString(36).slice(2), ...extra };
+    return (await studio.send(method, '/api/v1' + path, headers, body && JSON.stringify(body))).json;
+  };
+  // A private address, so the checker never leaves this computer.
+  const item = await agent('POST', '/items', { name: 'Plain Tee', url: 'http://127.0.0.1/p/tee', options: { Size: 'M' } });
+  const watch = await agent('POST', '/watches', { item_id: item.id, item_revision: 1, currency: 'USD', max_minor: 7500 });
+  const state = async () => {
+    const [i, w] = [await agent('GET', '/items/' + item.id), await agent('GET', '/watches/' + watch.id)];
+    return [i.archived, w.status, w.paused_reason];
+  };
+
+  const page = await openBrowser(t, chromium!);
+  await page.go(`http://127.0.0.1:${studio.port}/`);
+  await page.until('!!document.querySelector("#aistatus")?.textContent');
+  await page.click('#shortlist');
+  await page.click('[data-view="list"]');
+  await page.click('[data-edit]');
+  await page.click('#archive');
+  await page.see('pauses price checks');
+  await page.see('75.00');
+  assert.deepEqual(await state(), [false, 'pending', null]);
+  // An agent changes the watch while the question is open, so the answer is asked again.
+  const theirs = await agent('PATCH', '/watches/' + watch.id, { max_minor: 6000 }, { 'If-Match': '"1"' });
+  assert.equal(theirs.revision, 2);
+  await page.click('#pausesave');
+  await page.see('60.00');
+  assert.deepEqual(await state(), [false, 'pending', null]);
+  await page.click('#pausesave');
+  await page.has('#listsearch');
+  assert.deepEqual(await state(), [true, 'paused', 'item_archived']);
+});

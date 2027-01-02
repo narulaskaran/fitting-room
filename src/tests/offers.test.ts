@@ -11,7 +11,7 @@ const proves = (html: string, t: Target, reason: string) => assert.throws(() => 
 
 test('one exact variant gives its own offer, sold out or not', () => {
   const found = findOffer(page(group(variants)), URL_, target({ Color: 'black', Size: 'M' }));
-  assert.deepEqual([found.product_id, found.variant_id, found.price_minor, found.currency, found.in_stock, found.unverified], ['g1', '11', 7500, 'USD', true, []]);
+  assert.deepEqual([found.product_id, found.variant_id, found.price_minor, found.currency, found.in_stock], ['g1', '11', 7500, 'USD', true]);
   assert.equal(findOffer(page(group(variants)), URL_, target({ color: 'Black', size: 'L' })).in_stock, false);
   const gone = findOffer(page(group([variant('12', 'Black', 'L', '', 'SoldOut', { price: null })])), URL_, target({ color: 'Black', size: 'L' }));
   assert.deepEqual([gone.price_minor, gone.in_stock], [null, false]);
@@ -44,6 +44,83 @@ test('anything short of proof is unknown with its own reason', () => {
   const widths = page(group(['Standard', 'Wide'].map((w, i) => ({ ...variant('2' + i, 'Black', '10', '90'), additionalProperty: { name: 'Width', value: w } }))));
   proves(widths, target({ color: 'Black', size: '10' }), 'ambiguous_variant');
   assert.equal(findOffer(widths, URL_, target({ color: 'Black', size: '10', width: 'wide' })).variant_id, '21');
+});
+
+test('a link’s variant is read whole and nothing may contradict it', () => {
+  const blue = (id: string, offer: object = {}) => variant(id, 'Blue', 'M', '50', 'InStock', offer);
+  const at = (query: string, extra: Partial<Target> = {}) => target({}, { url: URL_ + query, ...extra });
+  const finds = (html: string, t: Target, reason?: string) =>
+    reason ? assert.throws(() => findOffer(html, t.url, t), unknown(reason), reason) : findOffer(html, t.url, t);
+  const sibling = page(group([blue('blue-1')]));
+  finds(sibling, at('?variant=blue-2'), 'variant_not_found');
+  assert.equal((finds(sibling, at('?variant=blue%2D1')) as { variant_id: string }).variant_id, 'blue-1');
+  assert.equal(findOffer(page(group([blue('blue-1', { url: '?variant=blue-1' })])), URL_, target({ color: 'Blue', size: 'M' })).variant_id, 'blue-1');
+  finds(sibling, at('?variant=blue-1&variant=blue-2'), 'conflicting_target');
+  finds(sibling, at('?variant=blue-1', { variant_id: 'blue-2' }), 'conflicting_target');
+  finds(page(group([blue('blue-1', { url: URL_ + '?variant=blue-9' })])), at('?variant=blue-1'), 'variant_not_found');
+  for (const offer of [{ url: URL_ + '?variant=blue-1&variant=blue-9' }, { sku: 'blue-9' }]) {
+    finds(page(group([blue('blue-1', offer)])), at('?variant=blue-1'), 'conflicting_identity');
+  }
+  proves(page(group(variants)), target({ color: 'Black', size: 'M' }, { product_id: '13' }), 'product_changed');
+});
+
+test('requested and stated options must all be proven', () => {
+  const plain = { ...variant('11', 'Black', 'M', '75'), color: undefined };
+  proves(page(group([plain])), target({ color: 'Black', size: 'M' }, { variant_id: '11' }), 'option_mismatch');
+  for (const name of ['Color', 'Colour']) {
+    proves(page(group([{ ...variant('11', 'Black', 'M', '75'), additionalProperty: { name, value: 'White' } }])), target({ size: 'M' }, { variant_id: '11' }), 'conflicting_identity');
+  }
+});
+
+test('channel, market, dates and second prices are never assumed', () => {
+  const pick = target({ color: 'Black', size: 'M' });
+  const one = (offer: object) => page(group([variant('11', 'Black', 'M', '75', 'InStock', offer)]));
+  const now = Date.UTC(2030, 5, 15, 12);
+  const refuses = (offer: object, reason: string, t = pick) => assert.throws(() => findOffer(one(offer), t.url, t, now), unknown(reason), JSON.stringify(offer));
+  for (const stock of ['OnlineOnly', 'InStoreOnly', 'PreOrder', 'BackOrder']) refuses({ availability: stock }, 'stock_missing');
+  refuses({ priceValidUntil: '2030-06-14' }, 'price_expired');
+  refuses({ priceSpecification: { price: '75', validThrough: '2030-01-01' } }, 'price_expired');
+  refuses({ priceSpecification: { price: '60' } }, 'conflicting_offers');
+  refuses({ priceSpecification: { price: '60', validForMemberTier: 'Club' } }, 'conditional_offer');
+  const listed = findOffer(one({ priceValidUntil: '2030-06-15', priceSpecification: { priceType: 'https://schema.org/ListPrice', price: '90' } }), URL_, pick, now);
+  assert.equal(listed.price_minor, 7500);
+
+  const british = target(pick.options, { url: 'https://shop.example.com/en-gb/p/tee' });
+  const home = 'https://shop.example.com/en-gb/p/tee';
+  assert.equal(findOffer(one({ url: home + '?variant=11', eligibleRegion: 'GB' }), home, british, now).variant_id, '11');
+  refuses({ url: 'https://shop.example.com/en-us/p/tee' }, 'market_mismatch', british);
+  refuses({ url: home, eligibleRegion: { name: 'US' } }, 'market_mismatch', british);
+  refuses({ url: home, ineligibleRegion: 'GB' }, 'market_mismatch', british);
+  refuses({ areaServed: 'US' }, 'market_mismatch');
+  refuses({ url: URL_ + '?currency=EUR' }, 'market_mismatch');
+  for (const away of ['https://shop.example.com/en-us/p/tee', 'https://shop.example.com/en-gb/p/tee?country=US', 'https://shop.example.com/']) {
+    assert.throws(() => findOffer(one({}), away, british, now), unknown('redirected'), away);
+  }
+});
+
+test('robots rules that cannot be read stop the check and are not remembered', async () => {
+  let robots: number | 'down' = 503;
+  const asked: string[] = [];
+  const source = structuredSource(async (url) => {
+    asked.push(new URL(url).pathname);
+    if (!url.endsWith('/robots.txt')) return { status: 200, url, type: 'text/html', body: Buffer.from(page(group(variants))) };
+    if (robots === 'down') throw new Error('timed out');
+    return { status: robots, url, type: 'text/plain', body: Buffer.from(''), retryAfter: '60' };
+  });
+  const t = target({ color: 'Black', size: 'M' });
+  await assert.rejects(source(t), (e) => e instanceof UnknownOffer && e.reason === 'store_error' && e.retryAfter === 60_000);
+  robots = 429;
+  await assert.rejects(source(t), unknown('rate_limited'));
+  robots = 'down';
+  await assert.rejects(source(t), /timed out/);
+  assert.deepEqual(asked, ['/robots.txt', '/robots.txt', '/robots.txt']);
+  robots = 404;
+  assert.equal((await source(t)).price_minor, 7500);
+  // Many wildcards cost no more than one pass over the address each.
+  const started = Date.now();
+  assert.equal(robotsDisallow('User-agent: *\nDisallow: /' + '*a'.repeat(5000) + '*b$', '/' + 'a'.repeat(20000)), false);
+  assert.deepEqual(['/x.pdf', '/x.pdf?a'].map((p) => robotsDisallow('User-agent: *\nDisallow: /*.pdf$', p)), [true, false]);
+  assert.equal(Date.now() - started < 1000, true);
 });
 
 test('money is exact in each currency', () => {

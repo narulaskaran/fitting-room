@@ -13,6 +13,21 @@ const DEADLINE = 75_000;
 export type Get = (url: string) => Promise<SafeGetResponse>;
 const publicGet: Get = (url) => safeGet(url, { userAgent: AGENT, timeout: 20_000, maxBytes: 8e6 });
 
+/** Robots wildcards, matched left to right without a regular expression, so no rule can stall the server. */
+function covers(rule: string, path: string): boolean {
+  const anchored = rule.endsWith('$');
+  const parts = (anchored ? rule.slice(0, -1) : rule).split('*');
+  if (!path.startsWith(parts[0])) return false;
+  let at = parts[0].length;
+  for (let i = 1; i < parts.length; i++) {
+    if (anchored && i === parts.length - 1) return path.length - parts[i].length >= at && path.endsWith(parts[i]);
+    const found = path.indexOf(parts[i], at);
+    if (found < 0) return false;
+    at = found + parts[i].length;
+  }
+  return !anchored || at === path.length;
+}
+
 /** True when the store's robots.txt asks every reader, or this one, to stay away from the page. */
 export function robotsDisallow(robots: string, path: string): boolean {
   let applies = false;
@@ -36,8 +51,8 @@ export function robotsDisallow(robots: string, path: string): boolean {
     }
     reading = true;
     if (!applies || (key !== 'allow' && key !== 'disallow') || !m[2]) continue;
-    const pattern = '^' + m[2].split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*').replace(/\\\$$/, '$');
-    if (m[2].length > best.length && new RegExp(pattern).test(path)) best = { length: m[2].length, allow: key === 'allow' };
+    const longer = m[2].length > best.length || (m[2].length === best.length && key === 'allow');
+    if (longer && covers(m[2], path)) best = { length: m[2].length, allow: key === 'allow' };
   }
   return !best.allow;
 }
@@ -48,6 +63,12 @@ const waitOf = (r: SafeGetResponse, now: number): number => {
   return Number.isFinite(ms) ? Math.max(0, Math.min(ms, 7 * 86_400_000)) : 0;
 };
 
+function refusal(r: SafeGetResponse, now: number): UnknownOffer {
+  const reason: Unknown =
+    r.status === 429 ? 'rate_limited' : r.status === 401 || r.status === 403 ? 'blocked' : r.status === 404 || r.status === 410 ? 'not_found' : 'store_error';
+  return new UnknownOffer(reason, { retryAfter: waitOf(r, now) });
+}
+
 /** The one supported source: offers published as structured data on the listing. */
 export function structuredSource(get: Get = publicGet, now: () => number = Date.now) {
   const robots = new Map<string, { text: string; at: number }>();
@@ -55,18 +76,17 @@ export function structuredSource(get: Get = publicGet, now: () => number = Date.
     const url = new URL(target.url);
     let known = robots.get(url.origin);
     if (!known || now() - known.at > 86_400_000) {
-      const text = await get(url.origin + '/robots.txt').then((r) => (r.status === 200 && !/html/.test(r.type) ? r.body.toString('utf8').slice(0, 500_000) : ''), () => '');
+      // Only an answer is remembered. A failure leaves the rules unknown, so the page is not requested.
+      const r = await get(url.origin + '/robots.txt');
+      if (r.status === 429 || r.status >= 500) throw refusal(r, now());
+      const text = r.status === 200 && !/html/.test(r.type) ? r.body.toString('utf8').slice(0, 500_000) : '';
       robots.set(url.origin, (known = { text, at: now() }));
     }
     if (robotsDisallow(known.text, url.pathname + url.search)) throw new UnknownOffer('disallowed');
     const r = await get(target.url);
-    if (r.status !== 200) {
-      const reason: Unknown =
-        r.status === 429 ? 'rate_limited' : r.status === 401 || r.status === 403 ? 'blocked' : r.status === 404 || r.status === 410 ? 'not_found' : 'store_error';
-      throw new UnknownOffer(reason, { retryAfter: waitOf(r, now()) });
-    }
+    if (r.status !== 200) throw refusal(r, now());
     if (!/html|xml/.test(r.type)) throw new UnknownOffer('unsupported');
-    return findOffer(r.body.toString('utf8'), r.url, target);
+    return findOffer(r.body.toString('utf8'), r.url, target, now());
   };
 }
 

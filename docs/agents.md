@@ -95,9 +95,9 @@ A watch belongs to one item and one exact variant. The studio server checks it o
 
 A price at or under the limit, in stock, creates one alert. The same or a higher price stays quiet. A lower price alerts again, as does a new dip after a sellout or a price above the limit.
 
-Only stores that publish each variant's price and stock as structured data (JSON-LD) work. Anything unclear counts as unknown, with the reason in `failure`, and never alerts. A page-wide or "from" price, a member price and a similar variant don't count.
+Only stores that publish each variant's price and stock as structured data (JSON-LD) work. Anything unclear counts as unknown, with the reason in `failure`, and never alerts. A page-wide or "from" price, a member or expired price, a similar variant, an offer for another region and "online only" without plain stock don't count. A redirect to another page counts as unknown too, and a store that asks for fewer requests is left alone for as long as it asked.
 
-Archiving an item, or changing its link or options, pauses its watches. Send `watch_revisions` with that change: each running watch's id and the revision you read. Changes made in the studio pause them without it. Add `pause_watches` to pause on purpose, for example after buying the item.
+Archiving an item, or changing its link or options, pauses its watches. Send `watch_revisions` with that change: each running watch's id and the revision you read. The studio lists the watches and asks before it does the same. Add `pause_watches` to pause on purpose, for example after buying the item.
 
 A check requests the listing and the store's `robots.txt` from the studio's address. Turning agent access off does **not** stop checks. To stop them all, set `FITTING_ROOM_WATCHES=0` in `.env` and restart.
 

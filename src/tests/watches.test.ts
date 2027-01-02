@@ -178,6 +178,58 @@ test('late, dead and repeated failures are handled', async (t) => {
   assert.deepEqual([watch(id).health, watch(id).failure], ['ok', null]);
 });
 
+test('unclear stock neither alerts nor ends a period', async (t) => {
+  const { store, advance, active, watch, alerts } = lab(t);
+  store.price = '70.00';
+  const id = await active();
+  for (const stock of ['OnlineOnly', 'InStoreOnly', 'PreOrder']) {
+    store.stock = stock;
+    await advance(1500);
+    assert.deepEqual([watch(id).failure.reason, alerts().length, alerts()[0].current], ['stock_missing', 1, true], stock);
+  }
+  store.stock = 'InStock';
+  await advance(1500);
+  assert.equal(alerts().length, 1);
+});
+
+test('a store that asks for fewer requests is left alone, however the check is asked for', async (t) => {
+  const { core, store, run, advance, active, watch, edit } = lab(t);
+  const id = await active({ interval_minutes: 15 });
+  const checker = new Checker(core, async () => {
+    store.requests++;
+    throw new UnknownOffer('rate_limited', { retryAfter: 300 * MINUTE });
+  });
+  await advance(2);
+  run('check_watch', { id });
+  checker.tick();
+  await checker.idle();
+  const requests = store.requests;
+  const until = core.now() + 300 * MINUTE;
+  assert.equal(Date.parse(watch(id).next_check_at) >= until, true);
+  await advance(2);
+  assert.throws(() => run('check_watch', { id }), { code: 'store_asked_to_wait' });
+  // Edits that queue a check at once still wait, across a restart too.
+  edit(id, { max_minor: 6000 });
+  edit(id, { status: 'paused' });
+  edit(id, { status: 'active' });
+  await advance(100);
+  assert.deepEqual([store.requests, Date.parse(watch(id).next_check_at)], [requests, until]);
+  await advance(200);
+  assert.equal(store.requests, requests + 1);
+});
+
+test('a claim that cannot be saved leaves no store blocked', async (t) => {
+  const { core, create } = lab(t);
+  create();
+  core.db.exec("CREATE TRIGGER broken BEFORE UPDATE ON svc_attempts BEGIN SELECT RAISE(ABORT, 'broken'); END");
+  const busy = new Set<string>();
+  assert.throws(() => claimDue(core, busy, 1), /broken/);
+  assert.equal(busy.size, 0);
+  core.db.exec('DROP TRIGGER broken');
+  assert.equal(claimDue(core, busy, 1).length, 1);
+  assert.deepEqual([...busy], ['shop.example.com']);
+});
+
 test('a stopped checker cannot look healthy', async (t) => {
   const { core, active, watch } = lab(t);
   const id = await active();
@@ -202,10 +254,20 @@ test('changing an item pauses its watches, and agents must have read them', asyn
   update({ options: { Color: 'Black', Size: 'L' }, watch_revisions: { [id]: watch(id).revision } });
   assert.equal(watch(id).paused_reason, 'item_changed');
   assert.throws(() => edit(id, { status: 'active' }), { code: 'item_mismatch' });
-  // The person acting in the studio pauses without naming watches.
   update({ options: { Color: 'Black', Size: 'M' } });
   edit(id, { status: 'active' });
-  update({ archived: true }, { source: 'studio', client: 'studio' });
+  // The studio is held to the same rule, and an agent's edit in between makes its answer stale.
+  const studio = { source: 'studio', client: 'studio' } as const;
+  let seen: Record<string, number> = {};
+  assert.throws(() => update({ archived: true }, studio), (e: any) => {
+    seen = e.details.watches;
+    assert.deepEqual(e.details.affected, [{ id, options: { Color: 'Black', Size: 'M' }, currency: 'USD', max_minor: 7500 }]);
+    return e.code === 'watch_revisions_required';
+  });
+  edit(id, { max_minor: 7000 });
+  assert.throws(() => update({ archived: true, watch_revisions: seen }, studio), { code: 'revision_conflict' });
+  assert.deepEqual([watch(id).status, run('get_item', { id: item }).archived], ['active', false], 'a refused change saves nothing');
+  update({ archived: true, watch_revisions: { [id]: watch(id).revision } }, studio);
   assert.equal(watch(id).paused_reason, 'item_archived');
   update({ archived: false });
   assert.equal(watch(id).status, 'paused');

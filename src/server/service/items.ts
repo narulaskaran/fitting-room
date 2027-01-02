@@ -123,19 +123,17 @@ export function createItem(core: Core, call: Call, args: Row): Receipt {
   });
 }
 
-/**
- * An agent must have read every watch its change would pause. The studio's own
- * pages act for the person, who has no watch controls there yet.
- */
-function requireWatches(core: Core, call: Call, item: string, read: Record<string, number> = {}): void {
-  if (call.source === 'studio') return;
-  const live = Object.fromEntries(liveWatches(core, item).map((w) => [w.id, w.revision]));
+/** Whoever makes a change that pauses watches, person or agent, must have seen exactly those watches. */
+function requireWatches(core: Core, item: string, read: Record<string, number> = {}): void {
+  const affected = liveWatches(core, item);
+  const live = Object.fromEntries(affected.map((w) => [w.id, w.revision]));
   const ids = Object.keys(live);
   if (ids.length === Object.keys(read).length && ids.every((w) => read[w] === live[w])) return;
   const missing = !Object.keys(read).length;
   throw new ServiceError(
     missing ? 428 : 412, missing ? 'watch_revisions_required' : 'revision_conflict',
-    'This change pauses price watches. Read them and send their current revisions in watch_revisions.', { watches: live },
+    'This change pauses price watches. Read them and send their current revisions in watch_revisions.',
+    { watches: live, affected: affected.map(({ id, data }) => ({ id, options: data.target.options, currency: data.currency, max_minor: data.max_minor })) },
   );
 }
 
@@ -147,7 +145,7 @@ export function updateItem(core: Core, call: Call, args: Row): Receipt {
     const after = { ...doc.data, ...clean(fields) } as Item;
     const diff = changes(doc.data as unknown as Row, after as unknown as Row);
     const reason = diff.url || diff.options ? 'item_changed' : diff.archived && after.archived ? 'item_archived' : pause_watches ? 'requested' : null;
-    if (reason) requireWatches(core, call, id, watch_revisions);
+    if (reason) requireWatches(core, id, watch_revisions);
     if (reason) stopWatches(core, call, id, reason);
     // Setting what is already set is not a change, so nobody else's edit turns stale.
     if (!Object.keys(diff).length) return { id, revision: doc.revision };

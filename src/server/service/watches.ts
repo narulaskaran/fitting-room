@@ -2,7 +2,7 @@
 // work happens in checker.ts. Everything here runs inside SQLite transactions.
 import { type Call, changes, type Core, type Doc, newId, type Receipt, type Row } from './core.js';
 import type { Item } from './items.js';
-import { type Offer, reasons, type Target, type Unknown } from './offers.js';
+import { type Offer, reasons, type Target, type Unknown, variantParams } from './offers.js';
 import { fold, ServiceError } from './schema.js';
 
 export type Status = 'pending' | 'active' | 'paused' | 'retired';
@@ -52,6 +52,10 @@ export interface Watch {
 const watches = (core: Core, item?: string): Array<Doc<Watch>> => core.docs<Watch>('watch', item);
 const isLive = (w: Watch): boolean => w.status === 'pending' || w.status === 'active';
 export const liveWatches = (core: Core, item: string): Array<Doc<Watch>> => watches(core, item).filter((w) => isLive(w.data));
+
+export const storeOf = (url: string): string => new URL(url).hostname.replace(/^www\./, '');
+/** A store that asked for a pause is left alone by every watch, however the check was asked for. */
+const holdOf = (core: Core, url: string): number => core.meta<number>('hold:' + storeOf(url)) ?? 0;
 
 const endAlerts = (core: Core, watch: string, reason: string): void => {
   core.run('UPDATE svc_events SET ended_at=?, ended_reason=? WHERE watch_id=? AND ended_at IS NULL', core.now(), reason, watch);
@@ -120,6 +124,10 @@ export function createWatch(core: Core, call: Call, args: Row): Receipt {
       const own = Object.keys(options).find((name) => fold(name) === fold(k));
       if (own && fold(options[own]) !== fold(v)) throw new ServiceError(409, 'item_mismatch', `The item says ${own} is “${options[own]}”`);
       if (!own) options[k] = v;
+    }
+    const params = variantParams(url, url);
+    if (params.length > 1 || (params[0] && a.variant_id && params[0] !== a.variant_id)) {
+      throw new ServiceError(400, 'invalid_input', 'variant_id: the item’s link names another variant, or more than one', { field: 'variant_id' });
     }
     const now = core.now();
     const data: Watch = {
@@ -246,6 +254,10 @@ export function checkWatch(core: Core, call: Call, args: Row): Receipt {
     if (!waiting(core, doc.id, w.config) && w.last_attempt && core.now() - w.last_attempt < limits.manualGap) {
       throw new ServiceError(429, 'checked_recently', 'Wait a minute between checks', { retry_after_seconds: Math.ceil((w.last_attempt + limits.manualGap - core.now()) / 1000) });
     }
+    const hold = holdOf(core, w.target.url);
+    if (hold > core.now()) {
+      throw new ServiceError(429, 'store_asked_to_wait', 'The store asked for fewer requests', { retry_after_seconds: Math.ceil((hold - core.now()) / 1000) });
+    }
     const job = queue(core, doc);
     w.next_due = core.now();
     core.touch('watch', doc);
@@ -261,8 +273,6 @@ export interface Claim {
   lease: number;
   config: number;
 }
-
-export const storeOf = (url: string): string => new URL(url).hostname.replace(/^www\./, '');
 
 const schedule = (core: Core, w: Watch, wait = 0): void => {
   const interval = w.interval_minutes * MINUTE;
@@ -282,16 +292,17 @@ function fail(core: Core, w: Watch, reason: Unknown, wait = 0): void {
 
 /** Atomically take due watches, at most one per store, before any network work starts. */
 export function claimDue(core: Core, busy: Set<string>, slots: number): Claim[] {
-  return core.transaction(() => {
+  const claims = core.transaction(() => {
     const now = core.now();
+    const taken = new Set(busy);
     const out: Claim[] = [];
     const due = watches(core).filter((w) => isLive(w.data) && w.data.next_due !== null && w.data.next_due <= now && !(w.data.lease_until && w.data.lease_until > now));
     for (const watch of due.sort((a, b) => a.data.next_due! - b.data.next_due!)) {
       if (out.length >= slots) break;
       const w = watch.data;
       const store = storeOf(w.target.url);
-      if (busy.has(store)) continue;
-      busy.add(store);
+      if (taken.has(store) || holdOf(core, w.target.url) > now) continue;
+      taken.add(store);
       if (w.lease_until) {
         // The previous worker died. Count it and carry on with the same watch.
         core.run("UPDATE svc_attempts SET outcome='unknown', reason='interrupted', finished_at=? WHERE watch_id=? AND outcome='running'", now, watch.id);
@@ -306,6 +317,9 @@ export function claimDue(core: Core, busy: Set<string>, slots: number): Claim[] 
     }
     return out;
   });
+  // Reserved only once the claim is saved, so a failed one leaves no store blocked.
+  for (const claim of claims) busy.add(storeOf(claim.watch.data.target.url));
+  return claims;
 }
 
 export type Result = { offer: Offer } | { reason: Unknown; choices?: Watch['choices']; retryAfter?: number };
@@ -322,6 +336,11 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
         claim.watch.id, claim.watch.id, limits.attemptsKept,
       );
     };
+    // The store's request to wait holds even if this result is no longer wanted.
+    if ('reason' in result && (result.retryAfter || result.reason === 'rate_limited')) {
+      const url = claim.watch.data.target.url;
+      core.setMeta('hold:' + storeOf(url), Math.max(holdOf(core, url), now + Math.max(result.retryAfter ?? 0, 15 * MINUTE)));
+    }
     const held = doc && doc.data.lease === claim.lease && doc.data.lease_until;
     if (!held || !isLive(doc.data) || doc.data.config !== claim.config || now > doc.data.lease_until!) {
       // A lapsed lease stays in place, so the next claim records the interruption.
@@ -338,8 +357,6 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
       const o = outcome.offer;
       if (w.confirmed && o.product_id !== w.target.product_id) outcome = { reason: 'product_changed' };
       else if (w.confirmed && o.variant_id !== w.target.variant_id) outcome = { reason: 'variant_changed' };
-      // Without stated options the confirmed variant name is the only proof of what was chosen.
-      else if (w.confirmed && o.unverified.length && fold(o.variant_name) !== fold(w.discovered?.variant_name)) outcome = { reason: 'option_mismatch' };
       else if (o.currency && o.currency !== w.currency) outcome = { reason: 'currency_changed' };
     }
     if ('reason' in outcome) {
@@ -362,7 +379,7 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
     if (!w.confirmed) {
       w.discovered = offer;
       // Only a supplied product id with complete, stated options skips the confirmation.
-      const exact = w.target.product_id && (w.target.variant_id || Object.keys(w.target.options).length) && !offer.unverified.length;
+      const exact = w.target.product_id && (w.target.variant_id || Object.keys(w.target.options).length);
       const pinned = { currency: w.currency, target: { ...w.target, variant_id: offer.variant_id } };
       if (!exact || twinOf(core, doc.id, pinned)) {
         core.touch('watch', doc);
@@ -407,7 +424,7 @@ export function healthOf(core: Core, w: Watch): Health {
   if (w.status === 'paused' || w.status === 'retired') return w.status;
   const now = core.now();
   if (w.failures >= 3 || now - w.fresh_since > 2 * w.interval_minutes * MINUTE + limits.lease) return 'needs_attention';
-  if (w.next_due && now - w.next_due > limits.lease + MINUTE) return 'overdue';
+  if (w.next_due && now - Math.max(w.next_due, holdOf(core, w.target.url)) > limits.lease + MINUTE) return 'overdue';
   if (w.failures) return 'failing';
   if (w.status === 'pending') return w.discovered ? 'needs_confirmation' : 'verifying';
   return 'ok';
@@ -418,7 +435,7 @@ function watchView(core: Core, doc: Doc<Watch>): Row {
   const at = (t: number | null) => (t ? core.iso(t) : null);
   const show = (o: Offer | null) => o && {
     product_id: o.product_id, product_name: o.product_name, variant_id: o.variant_id, variant_name: o.variant_name,
-    options: o.options, unverified_options: o.unverified, price_minor: o.price_minor, currency: o.currency, in_stock: o.in_stock,
+    options: o.options, price_minor: o.price_minor, currency: o.currency, in_stock: o.in_stock,
   };
   return {
     id: doc.id, revision: doc.revision, item_id: w.item_id, item_name: core.doc<Item>('item', w.item_id)?.data.name ?? null,
@@ -429,7 +446,7 @@ function watchView(core: Core, doc: Doc<Watch>): Row {
     available_options: w.choices,
     last_attempt_at: at(w.last_attempt), consecutive_failures: w.failures,
     failure: w.last_reason && { reason: w.last_reason, action: reasons[w.last_reason] },
-    next_check_at: isLive(w) ? at(w.next_due) : null,
+    next_check_at: isLive(w) && w.next_due !== null ? at(Math.max(w.next_due, holdOf(core, w.target.url))) : null,
     alerted_price_minor: w.period?.lowest ?? null,
   };
 }

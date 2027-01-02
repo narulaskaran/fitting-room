@@ -27,12 +27,25 @@ export interface ListContext {
   showChecked(): void;
 }
 
+interface Affected {
+  id: string;
+  options: Record<string, string>;
+  currency: string;
+  max_minor: number;
+}
+/** Price watches a change would pause, and the revisions to name when going ahead. */
+interface Held {
+  watches: Record<string, number>;
+  affected: Affected[];
+  archived?: boolean;
+}
+
 class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
-    readonly details?: { matches?: Array<{ id: string; why: string }> },
+    readonly details?: { matches?: Array<{ id: string; why: string }> } & Partial<Held>,
   ) {
     super(message);
   }
@@ -73,6 +86,8 @@ interface Draft {
   /** What to tell the person above the form. */
   notice: string;
   duplicate: boolean;
+  /** Set while the person decides whether to pause watches. */
+  held?: Held;
   activity?: Item['activity'];
 }
 
@@ -99,6 +114,11 @@ let view = 0;
 
 const categories: Array<[string, string]> = [['', 'Not set'], ['tops', 'Tops'], ['pants', 'Pants'], ['shorts', 'Shorts'], ['shoes', 'Shoes'], ['other', 'Other']];
 const optionText = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => `${k}: ${v}`).join(', ');
+const price = (minor: number, currency: string): string => {
+  const format = new Intl.NumberFormat(undefined, { style: 'currency', currency });
+  return format.format(minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+};
+const watchText = (w: Affected): string => `${optionText(w.options) || 'This listing'}, at or below ${price(w.max_minor, w.currency)}`;
 const flags = (i: Item): string => [i.wanted && 'Wanted', i.owned === true && 'Owned', i.owned === false && 'Not owned', i.liked && 'Liked', i.archived && 'Archived'].filter(Boolean).join(' · ');
 export const tabs = (active: 'checked' | 'list'): string =>
   `<div class="tabs" role="group" aria-label="Considering"><button class="outline" data-view="checked" aria-pressed="${active === 'checked'}">Checked pages</button><button class="outline" data-view="list" aria-pressed="${active === 'list'}">My list</button></div>`;
@@ -297,6 +317,7 @@ function form(ctx: ListContext): void {
     ${input('size_hint', 'Size hint', 'maxlength="80"')}
     <label>Note, visible to connected agents<textarea data-field="note" rows="3" maxlength="2000"></textarea></label>
     </fieldset>
+    ${d.held ? `<ul>${d.held.affected.map((w) => `<li>${escapeHtml(watchText(w))}</li>`).join('')}</ul><button type="button" class="outline wide" id="pausesave" ${off}>Pause ${d.held.affected.length === 1 ? 'this watch' : 'these watches'} and save</button>` : ''}
     <button class="primary wide" ${off}>${d.saving ? 'Saving…' : 'Save'}</button></form>
     ${d.id ? `<button class="outline wide" id="archive" ${off}>${d.base.archived ? 'Restore' : 'Archive'}</button>` : ''}
     <button class="outline wide" id="backlist" ${off}>Back to list</button>
@@ -358,6 +379,8 @@ function form(ctx: ListContext): void {
   byId('backlist').onclick = () => void openList(ctx);
   const anyway = maybeById('anyway');
   if (anyway) anyway.onclick = () => void save(ctx, { allowDuplicate: true });
+  const pause = maybeById('pausesave');
+  if (pause) pause.onclick = () => void save(ctx, { archived: d.held!.archived, watches: d.held!.watches });
   const archive = maybeById('archive');
   if (archive) {
     // Part of this one request only, so a later Save never archives by surprise.
@@ -365,10 +388,14 @@ function form(ctx: ListContext): void {
   }
 }
 
-async function save(ctx: ListContext, { allowDuplicate = false, archived }: { allowDuplicate?: boolean; archived?: boolean } = {}): Promise<void> {
+async function save(
+  ctx: ListContext,
+  { allowDuplicate = false, archived, watches }: { allowDuplicate?: boolean; archived?: boolean; watches?: Record<string, number> } = {},
+): Promise<void> {
   const d = draft!;
   if (d.saving) return;
   d.duplicate = false;
+  if (!watches) d.held = undefined;
   const invalid = rowError(d);
   if (invalid) {
     d.notice = invalid;
@@ -380,7 +407,7 @@ async function save(ctx: ListContext, { allowDuplicate = false, archived }: { al
     return openList(ctx);
   }
   // A retry after a lost reply must be the very same request, override included, or it could save twice.
-  const content = JSON.stringify([fields, d.revision]);
+  const content = JSON.stringify([fields, d.revision, watches ?? null]);
   const allow = allowDuplicate || Boolean(d.sent?.content === content && d.sent.allow);
   if (d.sent?.content !== content || d.sent.allow !== allow) d.sent = { content, allow, key: newKey() };
   const headers = { 'Idempotency-Key': d.sent.key };
@@ -388,10 +415,19 @@ async function save(ctx: ListContext, { allowDuplicate = false, archived }: { al
   d.notice = '';
   form(ctx);
   try {
-    if (d.id) await api('PATCH', '/items/' + d.id, fields, { ...headers, 'If-Match': `"${d.revision}"` });
+    if (d.id) await api('PATCH', '/items/' + d.id, watches ? { ...fields, watch_revisions: watches } : fields, { ...headers, 'If-Match': `"${d.revision}"` });
     else await api('POST', '/items', { ...fields, ...(allow ? { allow_duplicate: true } : {}) }, headers);
   } catch (error) {
-    if (error instanceof ApiError && error.code === 'revision_conflict' && d.id) await conflict(d);
+    // Without an answer the choice stands, so the same request can be retried.
+    const affected = error instanceof ApiError ? error.details : undefined;
+    if (error instanceof ApiError) d.held = undefined;
+    if (affected?.watches && affected.affected) {
+      d.held = { watches: affected.watches, affected: affected.affected, archived };
+      d.notice = Object.keys(affected.watches).length
+        ? 'Saving this pauses price checks for this piece. Nothing is saved yet.'
+        : 'Its price watches changed elsewhere and none are running now. Save again.';
+      if (!d.held.affected.length) d.held = undefined;
+    } else if (error instanceof ApiError && error.code === 'revision_conflict' && d.id) await conflict(d);
     else if (error instanceof ApiError && error.code === 'possible_duplicate') {
       d.duplicate = true;
       d.notice = 'A similar piece is already on your list. Search for it, or save this one as well.';
