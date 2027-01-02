@@ -8,7 +8,27 @@ docker compose exec fitting-room node dist/server/webhook.js test
 docker compose exec fitting-room node dist/server/webhook.js status
 ```
 
-`set` prints a signing secret once. Give it to your receiver and keep it private. Run `set` again to change the address or replace the secret; anything still queued for the old one is dropped. `off` stops sending. Alerts are recorded either way. Only events that happen after `set` are sent.
+`set` prints a signing secret once. Give it to your receiver and keep it private. Run `set` again to change the address; anything still queued for the old one is dropped. `off` stops sending. Alerts are recorded either way. Only events that happen after `set` are sent.
+
+## Change the secret
+
+```sh
+docker compose exec fitting-room node dist/server/webhook.js rotate
+```
+
+The new secret is printed once, and the queue is kept. If the current secret can't be read, for example because `webhook.key` or `FITTING_ROOM_WEBHOOK_KEY` was lost or changed, nothing changes and the command says so. Restore the key and try again, or run `set`, which makes a new secret at once and drops the queue. Until then messages can't be signed and are retried. For 24 hours every message carries a signature from both the old and the new secret, so update your receiver within that day, then run `test`. Rotating again ends the oldest one at once. If a secret has leaked, run `set` instead, which drops the old one immediately.
+
+## A receiver to start from
+
+[`examples/receiver.mjs`](../examples/receiver.mjs) needs only Node 24. It verifies each message, refuses old or altered ones, and stores each ID once before answering. It then works through what it stored and marks each message once `deliver` succeeds, so one that fails, or is cut off by a crash, is tried again. Put your own delivery there, and let it tolerate running twice for the same ID.
+
+The inbox is `fitting-room-receiver/inbox.db` in `~/.local/share` (or `XDG_DATA_HOME`), readable only by you. `INBOX` chooses another place; keep it out of any Git checkout.
+
+```sh
+WEBHOOK_SECRET=whsec_... node examples/receiver.mjs
+```
+
+It listens on `127.0.0.1:8787`, which a studio in Docker cannot reach. Set `HOST` to an address of the machine that the container can reach, put `http://that-address:8787/` in `FITTING_ROOM_WEBHOOK_PRIVATE_URL` and `set` it as below. Across an untrusted network, put it behind `https`.
 
 ## What is sent
 
@@ -49,6 +69,14 @@ signature  v1,4pcbFOIzTElD4UJquYvG0oCgJlFBGSdfmo2b7tf34Ss=
 ## Delivery
 
 Anything but a 2xx is retried after about 1, 5 and 30 minutes, 2 hours, then every 6 hours, for up to a day. A message can arrive more than once, and a long outage can outlast the retries. `status` and each alert's `delivery` show what happened. A 2xx means your receiver took it, not that anyone saw it.
+
+`status` lists the latest attempt, then everything from the past week that failed and has not been accepted since, however many newer messages got through. The first tells you about the connection now; the second is what you missed. The health check reports the same two things as `last_delivery` and `delivery`.
+
+After the retries run out, `status` shows the delivery as `exhausted` or `expired`. For seven days you can send it again under the same ID, as long as what it says is still true:
+
+```sh
+docker compose exec fitting-room node dist/server/webhook.js retry evt_...
+```
 
 - A price message is dropped when the price goes above the limit, sells out or is beaten by a lower one, when a new limit no longer covers it, or when the watch is paused or retired. Changing how often it is checked, or a limit the price still meets, keeps it queued.
 - A price message waits while a check is failing or overdue. It also waits if the price rises but still meets the limit: the lower price is sent only if it returns within the day, and expires otherwise.

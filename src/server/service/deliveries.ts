@@ -49,6 +49,38 @@ export function restoreDeliveries(core: Core, watch: string): void {
   );
 }
 
+const generationOf = (core: Core): number | undefined => core.meta<{ generation: number }>('webhook')?.generation;
+
+/**
+ * Messages from the past week that failed and have not been accepted since,
+ * whether they gave up, are being sent again or were queued again by hand.
+ */
+export function outstandingDeliveries(core: Core): Row[] {
+  const generation = generationOf(core);
+  if (generation === undefined) return [];
+  return core.all(
+    `SELECT e.id,e.type,e.at FROM svc_deliveries d JOIN svc_events e ON e.id=d.event_id
+     WHERE d.generation=? AND d.state IN ('pending','sending','exhausted','expired') AND d.last_error IS NOT NULL AND d.updated_at>?
+     ORDER BY e.seq DESC`,
+    generation, core.now() - 7 * DAY,
+  );
+}
+
+export function recordAttempt(core: Core, generation: number, accepted: boolean): void {
+  core.setMeta('delivery.last', { generation, result: accepted ? 'accepted' : 'failed', at: core.now() });
+}
+
+/** How the latest try at this destination went, which says more about the connection than old failures do. */
+export function lastAttempt(core: Core): { result: 'accepted' | 'failed'; at: number } | null {
+  const last = core.meta<{ generation: number; result: 'accepted' | 'failed'; at: number }>('delivery.last');
+  return last && last.generation === generationOf(core) ? { result: last.result, at: last.at } : null;
+}
+
+export function deliveryHealth(core: Core): { delivery: 'off' | 'clear' | 'outstanding'; last_delivery: 'accepted' | 'failed' | null } {
+  const delivery = generationOf(core) === undefined ? 'off' : outstandingDeliveries(core).length ? 'outstanding' : 'clear';
+  return { delivery, last_delivery: lastAttempt(core)?.result ?? null };
+}
+
 export function deliveryOf(core: Core, event: string): Row {
   const d = core.get('SELECT * FROM svc_deliveries WHERE event_id=?', event);
   if (!d) return { state: 'none' };

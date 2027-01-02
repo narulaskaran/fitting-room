@@ -219,7 +219,7 @@ test('trouble opens one incident, and one verified check closes it', async (t) =
 
 test('a watch nobody checked is reported, and readiness never vouches for a stopped checker', async (t) => {
   const { core, advance, active, incidents, source } = lab(t);
-  assert.deepEqual(readiness(core, true), { status: 'idle', heartbeat_at: null, watches: 0, needs_attention: 0 });
+  assert.deepEqual(readiness(core, true), { status: 'idle', heartbeat_at: null, watches: 0, needs_attention: 0, delivery: 'off', last_delivery: null });
   await active();
   assert.deepEqual([readiness(core, true).status, readiness(core, false).status], ['ok', 'off']);
   let later = core.now() + 6 * MINUTE;
@@ -260,7 +260,7 @@ test('a first watch is not called stale before the checker has had its turn', (t
 test('the health probe answers with agent access off and is absent from the demo', async (t) => {
   const studio = await startStudio(t, scratch(t));
   const reply = await studio.send('GET', '/api/v1/health');
-  assert.deepEqual([reply.status, reply.json], [200, { status: 'idle', heartbeat_at: null, watches: 0, needs_attention: 0 }]);
+  assert.deepEqual([reply.status, reply.json], [200, { status: 'idle', heartbeat_at: null, watches: 0, needs_attention: 0, delivery: 'off', last_delivery: null }]);
   assert.equal((await studio.send('GET', '/api/v1/health', { Origin: 'https://example.com' })).status, 403);
   assert.equal((await studio.send('POST', '/api/v1/health')).status, 405);
   assert.equal((await studio.send('GET', '/api/v1/items')).status, 403);

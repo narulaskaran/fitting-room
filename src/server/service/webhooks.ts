@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { isPublicAddress, safeLookup } from '../product.js';
 import { listStarted } from './access.js';
 import { type Core, newId, type Row } from './core.js';
-import { deliveryOf, enqueue } from './deliveries.js';
+import { deliveryOf, enqueue, lastAttempt, outstandingDeliveries, recordAttempt } from './deliveries.js';
 import { ServiceError } from './schema.js';
 import { stillOffered } from './watches.js';
 
@@ -18,25 +18,31 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const RETRIES = [MINUTE, 5 * MINUTE, 30 * MINUTE, 2 * HOUR, 6 * HOUR];
 const TIMEOUT = 10_000;
+const OVERLAP = 24 * HOUR;
+const RETRYABLE_FOR = 7 * 24 * HOUR;
 
 interface Hook {
   url: string;
   generation: number;
   secret: string;
+  /** Still signed with until then, so a receiver can switch without missing a message. */
+  previous?: { secret: string; until: number };
   created_at: string;
 }
 
 // ---------- Secrets ----------
 
-/** The key that protects the signing secret stays out of the database. */
-export function deploymentKey(dataDir: string): Buffer {
+/** The key that protects the signing secret stays out of the database. Only choosing a destination creates one. */
+export function deploymentKey(dataDir: string, create = false): Buffer {
   let text = process.env.FITTING_ROOM_WEBHOOK_KEY;
   if (!text) {
     const file = join(dataDir, 'webhook.key');
-    try {
-      writeFileSync(file, randomBytes(32).toString('base64') + '\n', { flag: 'wx', mode: 0o600 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (create) {
+      try {
+        writeFileSync(file, randomBytes(32).toString('base64') + '\n', { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
     }
     text = readFileSync(file, 'utf8').trim();
   }
@@ -135,6 +141,12 @@ export const post: Post = async (raw, headers, body) => {
 // ---------- Owner commands ----------
 
 const hookOf = (core: Core): Hook | undefined => core.meta<Hook>('webhook');
+const need = (core: Core): Hook => {
+  const hook = hookOf(core);
+  if (!hook) throw new ServiceError(409, 'not_configured', 'Set a destination first');
+  return hook;
+};
+const newSecret = (): string => 'whsec_' + randomBytes(32).toString('base64');
 
 const cancelAll = (core: Core, reason: string): void => {
   core.run("UPDATE svc_deliveries SET state='cancelled', last_error=?, lease_until=NULL, updated_at=? WHERE state IN ('pending','sending')", reason, core.now());
@@ -144,7 +156,7 @@ const cancelAll = (core: Core, reason: string): void => {
 export function configure(core: Core, key: () => Buffer, url: string): string {
   if (!listStarted(core)) throw new ServiceError(409, 'not_started', 'Start a shared list and a price watch first');
   const { href } = checkDestination(url).url;
-  const secret = 'whsec_' + randomBytes(32).toString('base64');
+  const secret = newSecret();
   core.transaction(() => {
     cancelAll(core, 'destination_changed');
     const generation = (core.meta<number>('webhook.generation') ?? 0) + 1;
@@ -162,8 +174,45 @@ export function remove(core: Core): void {
   });
 }
 
+/** A new secret for the same destination. The queue stays, and for a day each message carries both signatures. */
+export function rotate(core: Core, key: () => Buffer): { secret: string; until: string } {
+  const secret = newSecret();
+  return core.transaction(() => {
+    const hook = need(core);
+    // The old secret has to sign for another day. Change nothing if it can no longer be read.
+    try {
+      unseal(key(), hook.secret);
+    } catch {
+      throw new ServiceError(409, 'key_unreadable', 'The current secret cannot be read with this key, so nothing was changed. Restore webhook.key or FITTING_ROOM_WEBHOOK_KEY, or run "set" again, which replaces the secret at once and drops the queue.');
+    }
+    const until = core.now() + OVERLAP;
+    core.setMeta('webhook', { ...hook, secret: seal(key(), secret), previous: { secret: hook.secret, until } } satisfies Hook);
+    return { secret, until: core.iso(until) };
+  });
+}
+
+/** Send a failed notification again, under the same ID, while it is still true. */
+export function retry(core: Core, id: string): void {
+  core.transaction(() => {
+    const hook = need(core);
+    const row = core.get(
+      'SELECT d.state,d.generation,e.at,e.watch_id,e.ended_at FROM svc_deliveries d JOIN svc_events e ON e.id=d.event_id WHERE d.event_id=?', id,
+    );
+    if (!row || row.generation !== hook.generation) throw new ServiceError(404, 'not_found', 'No delivery with that ID for this destination');
+    if (!['exhausted', 'expired'].includes(row.state as string)) throw new ServiceError(409, 'not_retryable', 'Only a delivery that ran out of time can be retried');
+    const now = core.now();
+    if (now - (row.at as number) > RETRYABLE_FOR) throw new ServiceError(409, 'too_old', 'Deliveries can be retried for seven days');
+    const status = row.watch_id ? core.doc<{ status: string }>('watch', row.watch_id as string)?.data.status : 'active';
+    if (row.ended_at || (status !== 'active' && status !== 'pending')) {
+      throw new ServiceError(409, 'no_longer_true', 'What this message says no longer holds, so it is not sent again');
+    }
+    // The last failure stays on record, and counted as outstanding, until the receiver accepts the message.
+    core.run("UPDATE svc_deliveries SET state='pending', attempts=0, next_at=?, deadline=?, updated_at=? WHERE event_id=?", now, now + 24 * HOUR, now, id);
+  });
+}
+
 export function sendTest(core: Core): string {
-  if (!hookOf(core)) throw new ServiceError(409, 'not_configured', 'Set a destination first');
+  need(core);
   return core.transaction(() => {
     const id = newId('evt');
     core.run("INSERT INTO svc_events(id,type,watch_id,at,data,fingerprint) VALUES (?,'webhook.test','',?,'{}',?)", id, core.now(), id);
@@ -172,13 +221,16 @@ export function sendTest(core: Core): string {
   });
 }
 
-export function status(core: Core): { url: string | null; recent: Row[] } {
+export function status(core: Core): { url: string | null; recent: Row[]; outstanding: Row[]; last_attempt: Row | null; previous_until?: string } {
   const hook = hookOf(core);
-  if (!hook) return { url: null, recent: [] };
+  if (!hook) return { url: null, recent: [], outstanding: [], last_attempt: null };
+  const describe = (e: Row) => ({ event_id: e.id, type: e.type, at: core.iso(e.at as number), ...deliveryOf(core, e.id as string) });
   const recent = core
     .all('SELECT e.id,e.type,e.at FROM svc_deliveries d JOIN svc_events e ON e.id=d.event_id WHERE d.generation=? ORDER BY e.seq DESC LIMIT 10', hook.generation)
-    .map((e) => ({ event_id: e.id, type: e.type, at: core.iso(e.at as number), ...deliveryOf(core, e.id as string) }));
-  return { url: hook.url, recent };
+    .map(describe);
+  const last = lastAttempt(core);
+  const until = hook.previous && hook.previous.until > core.now() ? { previous_until: core.iso(hook.previous.until) } : {};
+  return { url: hook.url, recent, outstanding: outstandingDeliveries(core).map(describe), last_attempt: last && { result: last.result, at: core.iso(last.at) }, ...until };
 }
 
 // ---------- Sender ----------
@@ -264,7 +316,8 @@ export class Sender {
     const timestamp = Math.floor(core.now() / 1000);
     let error: string | null;
     try {
-      const signature = sign(unseal(this.key(), hook.secret), id, timestamp, body);
+      const secrets = [hook.secret, ...(hook.previous && hook.previous.until > core.now() ? [hook.previous.secret] : [])];
+      const signature = secrets.map((s) => sign(unseal(this.key(), s), id, timestamp, body)).join(' ');
       const status = await this.send(hook.url, {
         'Content-Type': 'application/json', 'User-Agent': 'FittingRoom-Webhooks/1',
         'webhook-id': id, 'webhook-timestamp': String(timestamp), 'webhook-signature': signature,
@@ -276,6 +329,7 @@ export class Sender {
       error = /timed out|blocked address/.test(message) ? message : (code ?? 'could not send');
     }
     const now = core.now();
+    recordAttempt(core, hook.generation, !error);
     const wait = Math.round(RETRIES[Math.min(attempts, RETRIES.length) - 1] * (1 + Math.random() * 0.1));
     const state = !error ? 'delivered' : now + wait >= (event.deadline as number) ? 'exhausted' : 'pending';
     // Only the row this attempt claimed. One cancelled meanwhile stays cancelled,
