@@ -5,7 +5,7 @@ import { Checker } from '../server/service/checker.js';
 import { type Call, Core, type Row } from '../server/service/core.js';
 import { UnknownOffer } from '../server/service/offers.js';
 import { execute } from '../server/service/operations.js';
-import { claimDue, readiness, settle } from '../server/service/watches.js';
+import { claimDue, markSeen, readiness, settle, studioAlerts } from '../server/service/watches.js';
 import { lab, MINUTE, nextKey } from './watching.js';
 import { access, scratch, startStudio } from './studio.js';
 
@@ -326,5 +326,49 @@ test('the server runs checks itself and refuses private addresses', async (t) =>
   }
   assert.equal(watch.failure.reason, 'unreachable');
   assert.deepEqual((await studio.send('GET', '/api/v1/alerts')).json, { alerts: [], last_sequence: 0 });
-  assert.equal((await studio.send('GET', '/api/studio/watches', { 'X-Studio': '1' })).status, 404, 'the studio pages have no watch controls yet');
+  assert.equal((await studio.send('GET', '/api/studio/watches', { 'X-Studio': '1' })).status, 200, 'the studio pages manage watches with agent access off');
+});
+
+test('the website reads alerts newest first, in pages, and remembers which it has shown', async (t) => {
+  const { core, store, active, advance, run } = lab(t);
+  await active({ interval_minutes: 15 });
+  for (let i = 0; i < 22; i++) {
+    store.price = String(70 - i) + '.00';
+    await advance(20);
+  }
+  const total = run('list_alerts', { limit: 100 }).alerts.length;
+  const first = studioAlerts(core, null, null) as any;
+  assert.equal(first.alerts.length, 20);
+  assert.equal(first.more, true);
+  assert.equal(first.new_alerts, total);
+  assert.equal(first.alerts[0].sequence, first.last_sequence);
+  assert.equal(first.alerts[0].item_name, 'Plain Tee');
+  const older = studioAlerts(core, first.alerts.at(-1).sequence, null) as any;
+  assert.equal(older.alerts.length, total - 20);
+  assert.equal(older.more, false);
+  assert.ok(older.alerts[0].sequence < first.alerts.at(-1).sequence);
+
+  markSeen(core, first.last_sequence + 100);
+  assert.equal((studioAlerts(core, null, null) as any).new_alerts, 0);
+  markSeen(core, 1);
+  assert.equal((studioAlerts(core, null, null) as any).new_alerts, 0, 'never moves back');
+  store.price = '10.00';
+  await advance(20);
+  assert.equal((studioAlerts(core, null, null) as any).new_alerts, 1, 'a number beyond the end did not hide later alerts');
+});
+
+test('the watch summary is only for the studio’s own pages', async (t) => {
+  const studio = await startStudio(t, scratch(t));
+  const own = { 'X-Studio': '1' };
+  const post = (body: string, headers: Record<string, string> = own) => studio.send('POST', '/api/studio/watching/seen', { 'Content-Type': 'application/json', ...headers }, body);
+  assert.deepEqual((await studio.send('GET', '/api/studio/watching', own)).json, { started: false });
+  assert.equal((await studio.send('GET', '/api/studio/watching')).status, 403);
+  assert.equal((await studio.send('GET', '/api/studio/watching', { ...own, Origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await post('{"sequence":1}')).status, 409);
+  assert.equal((await post('{"sequence":1}', {})).status, 403);
+  assert.equal((await post('{"sequence":-1}')).status, 400);
+  assert.equal((await studio.send('GET', '/api/studio/watching?before=x', own)).status, 400);
+  assert.equal((await studio.send('GET', '/api/studio/watching?other=1', own)).status, 400);
+  assert.equal((await studio.send('GET', '/api/studio/watching/seen', own)).status, 405);
+  assert.equal((await studio.send('GET', '/api/v1/watching')).status, 403, 'agents have their own operations');
 });

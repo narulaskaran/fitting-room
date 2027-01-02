@@ -551,6 +551,36 @@ const alertView = (core: Core, e: Row): Row => ({
   current: !e.ended_at, ended_reason: e.ended_reason, delivery: deliveryOf(core, e.id as string),
 });
 
+const ALERT_PAGE = 20;
+
+/** The website reads history newest first, and knows which alerts have been looked at. */
+export function studioAlerts(core: Core, before: number | null, watch: string | null): Row {
+  const rows = core.all(
+    "SELECT * FROM svc_events WHERE type<>'webhook.test' AND (? IS NULL OR watch_id=?) AND (? IS NULL OR seq<?) ORDER BY seq DESC LIMIT ?",
+    watch, watch, before, before, ALERT_PAGE + 1,
+  );
+  const seen = core.meta<number>('alerts.seen') ?? 0;
+  const news = core.get("SELECT COUNT(*) AS count, MAX(seq) AS last FROM svc_events WHERE type<>'webhook.test' AND seq>?", seen)!;
+  return {
+    alerts: rows.slice(0, ALERT_PAGE).map((e) => {
+      const view = alertView(core, e);
+      return { ...view, item_name: core.doc<Item>('item', (view.data as { item_id: string }).item_id)?.data.name ?? null };
+    }),
+    more: rows.length > ALERT_PAGE,
+    seen,
+    new_alerts: news.count as number,
+    last_sequence: (news.last as number | null) ?? seen,
+  };
+}
+
+/** Only moves forward, and never past what exists, so a later alert still counts as new. */
+export function markSeen(core: Core, sequence: number): void {
+  core.transaction(() => {
+    const last = (core.get('SELECT MAX(seq) AS last FROM svc_events')?.last as number | null) ?? 0;
+    core.setMeta('alerts.seen', Math.max(core.meta<number>('alerts.seen') ?? 0, Math.min(sequence, last)));
+  });
+}
+
 /** Ascending sequence: passing the last one seen returns only what is newer. */
 export function listAlerts(core: Core, _call: Call, args: Row): Row {
   const after = (args.after as number) ?? 0;

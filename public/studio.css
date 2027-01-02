@@ -126,6 +126,17 @@ header {
   padding: 2px 7px;
   border-radius: 16px;
 }
+.mark {
+  font-size: 11px;
+  font-weight: 600;
+  background: #fbf1e6;
+  color: #7a4a17;
+  padding: 2px 7px;
+  border-radius: 16px;
+}
+#watchalert[hidden] {
+  display: none;
+}
 main {
   height: calc(100dvh - 74px);
   display: grid;
@@ -626,6 +637,18 @@ body.large aside {
   header #save svg,
   .count {
     display: none;
+  }
+  .brand {
+    white-space: nowrap;
+  }
+  #watchalert {
+    position: relative;
+  }
+  #watchalert .mark {
+    position: absolute;
+    top: -2px;
+    right: -4px;
+    padding: 0 5px;
   }
   main {
     height: calc(100dvh - 56px);
@@ -1199,6 +1222,17 @@ h3.gap {
   flex-wrap: wrap;
   gap: 8px;
   margin: 10px 0;
+}
+#watching label,
+#watching .warn p {
+  margin: 6px 0;
+}
+#watching input {
+  display: block;
+  width: 100%;
+}
+#watching small.warn {
+  display: block;
 }
 .tabs [aria-pressed='true'] {
   background: var(--soft);

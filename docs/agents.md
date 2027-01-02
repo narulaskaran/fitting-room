@@ -87,7 +87,7 @@ Saving a link never opens it. Watching its price does.
 
 ## Watch a price
 
-A watch belongs to one item and one exact variant. The studio server checks it on its own schedule, without an agent or a model. The website has no watch controls yet. Agents read `list_alerts` to learn what happened, and you can have the studio [send notifications](notifications.md) to a receiver of yours.
+A watch belongs to one item and one exact variant. The studio server checks it on its own schedule, without an agent or a model. The owner can [manage watches on the website](workflow.md#price-watches) too, and changes from either side show in the other. Agents read `list_alerts` to learn what happened, and you can have the studio [send notifications](notifications.md) to a receiver of yours.
 
 1. Save the item with its listing link and chosen options, such as size and color.
 2. Create the watch with the item's revision, the store's `currency` and `max_minor`, the highest price you would pay per item in the currency's smallest unit (`7500` is 75.00 USD). `interval_minutes` is how often to check: 360 unless you say otherwise, from 15 to 43200.

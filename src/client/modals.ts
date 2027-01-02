@@ -26,7 +26,8 @@ import {
   thumb,
   toast,
 } from './dom.js';
-import { add, tabs, wireTabs } from './shared-list.js';
+import { add, openList, tabs, wireTabs, type ListContext } from './shared-list.js';
+import { openWatches, watchItem } from './watches.js';
 import { labels } from './fit.js';
 import { removeSaved, savedShape, saveTryon, shelf } from './storage.js';
 export { openSaveLook, openSavedLooks } from './looks.js';
@@ -332,6 +333,20 @@ export function openMeasurements(ctx: ModalContext, after?: () => void): void {
   };
 }
 
+const contextFor = (ctx: ModalContext): ListContext => {
+  const list: ListContext = {
+    fetchProduct: ctx.fetchProduct,
+    showChecked: () => void openShortlist(ctx),
+    showWatches: () => void openWatches(list),
+    watchItem: (id) => void watchItem(list, id),
+    showList: () => void openList(list),
+  };
+  return list;
+};
+
+/** Straight to the watches, from the alert mark in the header. */
+export const openWatching = (ctx: ModalContext): Promise<void> => openWatches(contextFor(ctx));
+
 export async function openShortlist(ctx: ModalContext): Promise<void> {
   const stay = staying();
   // The demo has no shared list. With one, its wanted pieces replace the wishlist read from files.
@@ -349,7 +364,7 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
   const checks = ctx.getChecks();
   if (!stay()) return;
 
-  const listContext = { fetchProduct: ctx.fetchProduct, showChecked: () => void openShortlist(ctx) };
+  const listContext = contextFor(ctx);
   popup(
     'Considering',
     (ctx.hasList() ? tabs('checked') : '') +

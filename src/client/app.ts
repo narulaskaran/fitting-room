@@ -40,7 +40,9 @@ import {
   openShortlist,
   recordFit,
   refreshNotes,
+  openWatching,
 } from './modals.js';
+import { refreshMark } from './watches.js';
 import { importPhoto } from './photos.js';
 import { initialize, savedShape, shelf, tryonIds } from './storage.js';
 import { initWeightPreview } from './weight.js';
@@ -546,6 +548,13 @@ byId<HTMLInputElement>('link').addEventListener('paste', (e) => {
 });
 
 byId('profile').onclick = () => openFit(ctx);
+byId('watchalert').onclick = () => void openWatching(ctx);
+// Only a studio that keeps records has watches to report.
+if (ctx.hasList()) {
+  void refreshMark();
+  window.addEventListener('focus', () => void refreshMark());
+  setInterval(() => void refreshMark(), 60_000);
+}
 byId('shortlist').onclick = () => void openShortlist(ctx).catch(() => toast('Storage unavailable.'));
 byId('fitcheck').onclick = () => void openFitCheck(ctx);
 byId('upload').onclick = () => importPhoto(ctx);

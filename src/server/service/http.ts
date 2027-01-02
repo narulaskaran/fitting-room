@@ -5,8 +5,8 @@ import { sameSite } from '../origin.js';
 import { agentsAllowed, listStarted, startList } from './access.js';
 import type { Call, Core, Row } from './core.js';
 import { API_VERSION, execute, guidance, type Operation, operations } from './operations.js';
-import { check, fromQuery, publish, type Schema, ServiceError, whole } from './schema.js';
-import { readiness } from './watches.js';
+import { check, fromQuery, object, publish, type Schema, ServiceError, text, whole } from './schema.js';
+import { limits, markSeen, readiness, studioAlerts } from './watches.js';
 
 const BODY_LIMIT = 256 * 1024;
 const PROTOCOLS = ['2025-11-25', '2025-06-18'];
@@ -76,7 +76,7 @@ function admitStudio(req: IncomingMessage): void {
   if (req.headers['x-studio'] !== '1' || !sameSite(req.headers)) throw new ServiceError(403, 'origin_rejected', 'Requests from other websites are not accepted');
 }
 /** What the studio's pages may run. A new command is not offered to them until it is added here. */
-const studioOperations = new Set(['search_items', 'get_item', 'create_item', 'update_item']);
+const studioOperations = new Set(['search_items', 'get_item', 'create_item', 'update_item', 'list_watches', 'get_watch', 'create_watch', 'update_watch', 'check_watch']);
 
 /** Only a first piece starts the list, and only together with it: a refused one leaves nothing behind. */
 function runStudio(core: Core, op: Operation, call: Call, args: unknown, older: () => string[]): Row {
@@ -100,6 +100,37 @@ export function studioStart(core: Core, req: IncomingMessage, res: ServerRespons
     }
     const started = listStarted(core);
     sendJson(res, 200, { started, older: started ? [] : older() });
+    req.resume();
+  } catch (error) {
+    sendProblem(req, res, error);
+  }
+}
+
+const newsQuery: Schema = object({ watch_id: text('Watch', 80, { minLength: 1 }), before: whole('Older than this sequence', 1, Number.MAX_SAFE_INTEGER) });
+const seenBody: Schema = object({ sequence: whole('Last sequence shown', 0, Number.MAX_SAFE_INTEGER) }, ['sequence']);
+
+/** What the website shows beside the watches: whether they run, and the alerts. Only for the studio's own pages. */
+export async function watchingRoute(core: Core, req: IncomingMessage, res: ServerResponse, enabled: boolean): Promise<void> {
+  try {
+    admitStudio(req);
+    const url = new URL(req.url!, 'http://localhost');
+    const seen = url.pathname === '/api/studio/watching/seen';
+    if (!seen && url.pathname !== '/api/studio/watching') throw new ServiceError(404, 'unknown_route', 'No such operation');
+    const method = seen ? 'POST' : 'GET';
+    if (req.method !== method) {
+      res.setHeader('Allow', method);
+      throw new ServiceError(405, 'method_not_allowed', 'Use ' + method);
+    }
+    if (seen) {
+      const { sequence } = check(await readJson(req), seenBody, 'input') as { sequence: number };
+      if (!listStarted(core)) throw new ServiceError(409, 'not_started', 'The shared list has not been started');
+      markSeen(core, sequence);
+      return sendJson(res, 200, { ok: true });
+    }
+    const query = check(fromQuery(url.searchParams, newsQuery), newsQuery, 'input') as { watch_id?: string; before?: number };
+    sendJson(res, 200, listStarted(core)
+      ? { started: true, checks: readiness(core, enabled), interval: limits.interval, ...studioAlerts(core, query.before ?? null, query.watch_id ?? null) }
+      : { started: false });
     req.resume();
   } catch (error) {
     sendProblem(req, res, error);

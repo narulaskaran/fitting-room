@@ -1,8 +1,10 @@
 // The shared clothing list inside Considering. The server owns the records, so
 // every open reads them again and a save never overwrites a change made elsewhere.
 import { escapeHtml } from '../shared/html.js';
+import { formatMinor } from '../shared/money.js';
 import { optionsFrom, type OptionRow, rowsOf } from '../shared/options.js';
 import { byId, maybeById, modal, modalBody, popup, staying, toast } from './dom.js';
+import { type Affected, api, ApiError, type Held, messageOf, newKey, optionText } from './studio-api.js';
 
 export interface Item {
   id: string;
@@ -25,45 +27,11 @@ export interface ListContext {
   fetchProduct(url: string): Promise<void>;
   /** Returns to the pages the person checked. */
   showChecked(): void;
+  showWatches(): void;
+  showList(): void;
+  /** Starts a price watch for a piece with a link. */
+  watchItem(id: string): void;
 }
-
-interface Affected {
-  id: string;
-  options: Record<string, string>;
-  currency: string;
-  max_minor: number;
-}
-/** Price watches a change would pause, and the revisions to name when going ahead. */
-interface Held {
-  watches: Record<string, number>;
-  affected: Affected[];
-  archived?: boolean;
-}
-
-class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly details?: { matches?: Array<{ id: string; why: string }> } & Partial<Held>,
-  ) {
-    super(message);
-  }
-}
-
-async function api<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
-  const res = await fetch('/api/studio' + path, {
-    method,
-    headers: { 'X-Studio': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => null)) as (T & { error?: { code: string; message: string; details?: ApiError['details'] } }) | null;
-  if (!res.ok || !data) throw new ApiError(res.status, data?.error?.code ?? 'unavailable', data?.error?.message ?? 'The studio could not be reached.', data?.error?.details);
-  return data;
-}
-
-const messageOf = (error: unknown): string => (error instanceof ApiError ? error.message : 'The studio could not be reached.');
-const newKey = (): string => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
 // ---------- The editor's unsaved work ----------
 
@@ -113,20 +81,16 @@ let cursor: string | null = null;
 let view = 0;
 
 const categories: Array<[string, string]> = [['', 'Not set'], ['tops', 'Tops'], ['pants', 'Pants'], ['shorts', 'Shorts'], ['shoes', 'Shoes'], ['other', 'Other']];
-const optionText = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => `${k}: ${v}`).join(', ');
-const price = (minor: number, currency: string): string => {
-  const format = new Intl.NumberFormat(undefined, { style: 'currency', currency });
-  return format.format(minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
-};
-const watchText = (w: Affected): string => `${optionText(w.options) || 'This listing'}, at or below ${price(w.max_minor, w.currency)}`;
+const watchText = (w: Affected): string => `${optionText(w.options) || 'This listing'}, at or below ${formatMinor(w.max_minor, w.currency)}`;
 const flags = (i: Item): string => [i.wanted && 'Wanted', i.owned === true && 'Owned', i.owned === false && 'Not owned', i.liked && 'Liked', i.archived && 'Archived'].filter(Boolean).join(' · ');
-export const tabs = (active: 'checked' | 'list'): string =>
-  `<div class="tabs" role="group" aria-label="Considering"><button class="outline" data-view="checked" aria-pressed="${active === 'checked'}">Checked pages</button><button class="outline" data-view="list" aria-pressed="${active === 'list'}">My list</button></div>`;
+const views = { checked: 'Checked pages', list: 'My list', watches: 'Price watches' };
+export const tabs = (active: keyof typeof views): string =>
+  `<div class="tabs" role="group" aria-label="Considering">${Object.entries(views).map(([view, label]) => `<button class="outline" data-view="${view}" aria-pressed="${active === view}">${label}</button>`).join('')}</div>`;
 
 export function wireTabs(ctx: ListContext): void {
   modalBody()
     .querySelectorAll<HTMLButtonElement>('[data-view]')
-    .forEach((b) => (b.onclick = () => (b.dataset.view === 'list' ? void openList(ctx) : ctx.showChecked())));
+    .forEach((b) => (b.onclick = () => (b.dataset.view === 'list' ? void openList(ctx) : b.dataset.view === 'watches' ? ctx.showWatches() : ctx.showChecked())));
 }
 
 const listShowing = (): boolean => modal().open && Boolean(maybeById('sharedlist'));
@@ -171,7 +135,7 @@ function rows(ctx: ListContext): void {
               <small>${escapeHtml([flags(i), ...options, i.size_hint && 'Size hint ' + i.size_hint, i.note].filter(Boolean).join(' · '))}</small>
               <div class="links"><button class="link" data-edit="${n}">Edit</button>${
                 i.url
-                  ? `<a class="link" href="${escapeHtml(i.url)}" target="_blank" rel="noopener noreferrer">Listing ↗</a><button class="link" data-check="${n}">Check size</button>`
+                  ? `<a class="link" href="${escapeHtml(i.url)}" target="_blank" rel="noopener noreferrer">Listing ↗</a><button class="link" data-check="${n}">Check size</button>${i.archived ? '' : `<button class="link" data-watch="${n}">Watch price</button>`}`
                   : `<a class="link" href="https://www.google.com/search?q=${encodeURIComponent([i.brand, i.name].filter(Boolean).join(' '))}" target="_blank" rel="noopener noreferrer">Find it ↗</a>`
               }</div></div></div>`;
           })
@@ -184,6 +148,9 @@ function rows(ctx: ListContext): void {
   modalBody()
     .querySelectorAll<HTMLButtonElement>('[data-check]')
     .forEach((b) => (b.onclick = () => void ctx.fetchProduct(shown[Number(b.dataset.check)].url!)));
+  modalBody()
+    .querySelectorAll<HTMLButtonElement>('[data-watch]')
+    .forEach((b) => (b.onclick = () => ctx.watchItem(shown[Number(b.dataset.watch)].id)));
   const more = maybeById('morelist');
   if (more) more.onclick = () => void load(ctx, true);
 }

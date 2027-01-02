@@ -12,7 +12,7 @@ import { extract, FetchError, readProduct, safeGet } from './product.js';
 import { sameSite } from './origin.js';
 import { listStarted, olderRecords } from './service/access.js';
 import { Core } from './service/core.js';
-import { apiRoute, healthRoute, mcpRoute, studioStart } from './service/http.js';
+import { apiRoute, healthRoute, mcpRoute, studioStart, watchingRoute } from './service/http.js';
 import { Checker } from './service/checker.js';
 import { deploymentKey, Sender } from './service/webhooks.js';
 import { wishes } from './service/items.js';
@@ -51,12 +51,14 @@ const CLIENT_MODULES = [
   'modals.js',
   'photos.js',
   'shared-list.js',
+  'studio-api.js',
+  'watches.js',
   'storage.js',
   'viewer.js',
   'weight.js',
 ] as const;
 
-const SHARED_MODULES = ['html.js', 'options.js', 'sizing.js', 'types.js', 'weight.js'] as const;
+const SHARED_MODULES = ['html.js', 'money.js', 'options.js', 'sizing.js', 'types.js', 'weight.js'] as const;
 
 const THREE_JSM_MODULES = [
   'loaders/GLTFLoader.js',
@@ -144,6 +146,7 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
 
   if (list && store && path.startsWith('/api/studio/')) {
     if (path === '/api/studio/list') studioStart(list, req, res, () => olderRecords(personal, store.db, process.env.FITTING_ROOM_NOTES_DIR || undefined));
+    else if (path.startsWith('/api/studio/watching')) void watchingRoute(list, req, res, watching);
     else void apiRoute(list, req, res, () => olderRecords(personal, store.db, process.env.FITTING_ROOM_NOTES_DIR || undefined));
     return;
   }
