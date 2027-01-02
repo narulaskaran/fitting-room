@@ -5,12 +5,12 @@ Use Node.js 24. Install dependencies with `npm ci`. Run `npm test` to build Type
 Code map:
 
 - `src/shared/types.ts`, `html.ts` and `sizing.ts`: shared types, formatting and chart normalization/recommendations.
-- `src/client/app.ts`: sidebar and studio wiring; `modals.ts`, `looks.ts`, `photos.ts`, `fitcheck.ts`, `body.ts` and `dom.ts`: modals, photo sampling, fit checks and measurement inputs.
+- `src/client/app.ts`: sidebar and studio wiring; `modals.ts`, `looks.ts`, `photos.ts`, `fitcheck.ts`, `body.ts`, `shared-list.ts` and `dom.ts`: modals, the list view, photo sampling, fit checks and measurement inputs.
 - `src/client/viewer.ts`: Three.js rendering, garment deformation and comparisons.
 - `src/client/fit.ts`: manual chart evaluation; `storage.ts`: browser storage and migration through `/api/store`.
 - `src/server/product.ts`: listing fetch and parsing; `charts.ts`: size table parsing; `agent.ts`: model integration.
 - `src/server/store.ts`: private SQLite database; `notes.ts`: notes hashing and distillation.
-- `src/server/service/`: shared clothing list. `schema.ts`: input validation; `core.ts`: transactions, revisions, receipts and activity; `items.ts`: list records; `operations.ts`: the command table; `http.ts`: `/api/v1` and `/mcp`; `access.ts`: whether agents are let in.
+- `src/server/service/`: shared clothing list. `schema.ts`: input validation; `core.ts`: transactions, revisions, receipts and activity; `items.ts`: list records; `operations.ts`: the command table; `http.ts`: `/api/v1`, `/mcp` and the studio's own `/api/studio`; `access.ts`: whether agents are let in.
 - `src/server/agent-access.ts`: the command that turns agent access on or off.
 - `src/server/list-review.ts` and `service/review.ts`: the reviewed move of older records onto the shared list.
 - `src/server/serve.ts`: static assets and `/api/product`, `/api/fitcheck`, `/api/store`, `/api/notes` and `/api/image` routes.

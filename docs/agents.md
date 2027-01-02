@@ -1,6 +1,6 @@
 # Connect an agent
 
-Agents can keep a shared clothing list in your studio: what you want, own and like. They connect over MCP or plain HTTP. The studio page can't edit this list yet.
+Agents can keep a shared clothing list in your studio: what you want, own and like. They connect over MCP or plain HTTP. You can use the same list in the studio, under **Considering → My list**.
 
 ## Turn it on
 
@@ -51,7 +51,7 @@ Without Docker, edit the file in the data directory and run `apply` with no `-`.
 
 `apply` stops if your records changed since `plan`. Otherwise it copies the database, `fit.json`, the notes reading and the note files (not links to files) to `backups/` in the data directory, then saves all decisions together. Applying the same decisions again changes nothing, and changed decisions are refused. Backups hold private data, so delete ones you don't need.
 
-From then on the studio's **Considering** view shows wanted items from the list instead of the wishlist in your files. You can run `plan` again later to decide what you deferred or to pick up new records.
+From then on **Considering** shows your list under **My list**, and no longer shows the wishlist from your files. You can run `plan` again later to decide what you deferred or to pick up new records.
 
 ## Connect
 
