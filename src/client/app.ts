@@ -618,3 +618,11 @@ shelf('getAll', undefined, 'fitchecks')
   .catch(() => {});
 
 render();
+
+if (status.store) {
+  const review = () => {
+    if (location.hash === '#setup') void import('./setup.js').then((m) => m.reviewSetup());
+  };
+  window.addEventListener('hashchange', review);
+  review();
+}

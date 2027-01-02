@@ -95,6 +95,16 @@ You can record a piece's chosen options and a size hint. By default you cannot r
 
 If `get_capabilities` reports `features.fit`, the owner has [moved sizing into the studio](../../docs/agents.md#move-sizing-into-the-studio). You can then use `get_sizing`, `suggest_size`, `search_fits` and `list_brand_rules`, and record or correct what they tell you. That move is theirs to review and approve: explain it if asked, and never run or approve it for them.
 
+### Measurements and the model's shape
+
+Offer [guided setup](../../docs/agents.md#guided-setup) only when `features.setup` is `true`.
+
+1. `get_setup_status` first. Resume an open draft instead of starting another. Skip what is already known.
+2. Ask which kinds of clothing matter, how they like things to fit, and which measurements they know, with units. Explain how to take one at a time. Unknown is fine. Never work out a measurement from a size label, their weight or a photo.
+3. `start_setup` or `update_setup` with only what they told you. Mark a guess as `estimate` with an uncertainty. Keep the avatar in use unless they ask for the mannequin.
+4. `build_avatar_preview`, then `get_setup_progress`. Ask them to open `review_url`, compare and save. Only they can save; never send the studio's own requests for them.
+5. If `renders` is true and they agree that images may reach your model provider, ask for the sharing code from the studio and call `render_avatar` for the front, quarter, side and back. Change only `adjustments`, rebuild and compare the same views, three times at most. A plausible picture is not proof of fit.
+
 The studio's **Fit check** already reads photos of them wearing a garment to judge how it fits, if AI is set up. That is theirs to run. Building a 3D body or face from photos is a different thing and is not available, so do not ask for photos for it.
 
 ## Finish

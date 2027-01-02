@@ -1,13 +1,14 @@
 {
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
+    "playwright-core": "1.56.1",
     "three": "^0.187.0"
   },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "start": "npm run build && node dist/server/serve.js",
-    "test": "npm run build && node --test dist/tests/fit.test.js dist/tests/sizing.test.js dist/tests/store.test.js dist/tests/privacy.test.js dist/tests/boundary.test.js dist/tests/list.test.js dist/tests/offers.test.js dist/tests/rendered.test.js dist/tests/native-fit.test.js dist/tests/watches.test.js dist/tests/webhooks.test.js dist/tests/access.test.js dist/tests/review.test.js dist/tests/options.test.js dist/tests/skill.test.js dist/tests/ui.test.js"
+    "test": "npm run build && node --test dist/tests/fit.test.js dist/tests/sizing.test.js dist/tests/store.test.js dist/tests/privacy.test.js dist/tests/boundary.test.js dist/tests/list.test.js dist/tests/offers.test.js dist/tests/rendered.test.js dist/tests/native-fit.test.js dist/tests/setup.test.js dist/tests/watches.test.js dist/tests/webhooks.test.js dist/tests/access.test.js dist/tests/review.test.js dist/tests/options.test.js dist/tests/skill.test.js dist/tests/ui.test.js"
   },
   "private": true,
   "type": "module",

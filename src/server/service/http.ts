@@ -5,6 +5,8 @@ import { sameSite } from '../origin.js';
 import { agentsAllowed, listStarted, startList } from './access.js';
 import type { Call, Core, Row } from './core.js';
 import { API_VERSION, available, execute, guidance, type Operation, operations } from './operations.js';
+import { nativeFit } from './fit.js';
+import { restoreAvatar, share } from './setup.js';
 import { check, fromQuery, object, publish, type Schema, ServiceError, text, whole } from './schema.js';
 import { limits, markSeen, readiness, studioAlerts } from './watches.js';
 
@@ -76,7 +78,9 @@ function admitStudio(req: IncomingMessage): void {
   if (req.headers['x-studio'] !== '1' || !sameSite(req.headers)) throw new ServiceError(403, 'origin_rejected', 'Requests from other websites are not accepted');
 }
 /** What the studio's pages may run. A new command is not offered to them until it is added here. */
-const studioOperations = new Set(['search_items', 'get_item', 'create_item', 'update_item', 'list_watches', 'get_watch', 'create_watch', 'update_watch', 'check_watch']);
+const studioOperations = new Set(['search_items', 'get_item', 'create_item', 'update_item', 'list_watches', 'get_watch', 'create_watch', 'update_watch', 'check_watch', 'get_setup_status', 'get_setup_progress', 'build_avatar_preview', 'apply_setup', 'discard_setup']);
+
+const shareBody: Schema = object({ id: text('Draft', 80, { minLength: 1 }), revision: whole('Revision', 1, Number.MAX_SAFE_INTEGER) }, ['id', 'revision']);
 
 /** Only a first piece starts the list, and only together with it: a refused one leaves nothing behind. */
 function runStudio(core: Core, op: Operation, call: Call, args: unknown, older: () => string[]): Row {
@@ -173,6 +177,21 @@ export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResp
     else admit(core, req);
     const url = new URL(req.url!, 'http://localhost');
     const path = url.pathname.replace(studio ? /^\/api\/studio/ : /^\/api\/v1/, '');
+    // Sharing a preview and putting an avatar back are the owner's alone, so agents have no route to them.
+    if (studio && (path === '/setup/share' || path === '/setup/restore')) {
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        throw new ServiceError(405, 'method_not_allowed', 'Use POST');
+      }
+      const body = await readJson(req);
+      if (!nativeFit(core)) throw new ServiceError(409, 'review_required', 'Move sizing into the studio first');
+      if (path === '/setup/restore') {
+        restoreAvatar(core);
+        return sendJson(res, 200, { ok: true });
+      }
+      const { id: draft, revision: at } = check(body, shareBody, 'input') as { id: string; revision: number };
+      return sendJson(res, 200, { token: share(core, draft, at) });
+    }
     const offered = studio ? routes.filter((r) => studioOperations.has(r.op.name)) : routes;
     const found = !studio && path === '/openapi.json' ? [] : offered.filter((r) => r.pattern.test(path));
     const methods = !studio && path === '/openapi.json' ? ['GET'] : found.map((r) => r.op.method);
@@ -199,6 +218,11 @@ export async function apiRoute(core: Core, req: IncomingMessage, res: ServerResp
     }
     const args = id ? { ...body, id } : body;
     const result = older ? runStudio(core, op, call, args, older) : run(core, op, call, args);
+    if (op.name === 'render_avatar') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Revision': String(result.revision), 'X-View': String(result.view) });
+      res.end(Buffer.from(result.image as string, 'base64'));
+      return;
+    }
     sendJson(res, op.method === 'POST' && !result.replayed ? 201 : 200, result, {
       // A replayed receipt names an old revision, so it is not the current tag.
       ...(typeof result.revision === 'number' && !result.replayed ? { ETag: `"${result.revision}"` } : {}),
@@ -216,7 +240,8 @@ export function openapi(offered: readonly Operation[] = operations): Row {
   for (const op of offered) {
     const { id, ...fields } = op.input.properties || {};
     const required = op.input.required?.filter((k) => k !== 'id');
-    const result = { description: 'Result', content: { 'application/json': { schema: { type: 'object', properties: Object.fromEntries(op.returns.map((k) => [k, {}])) } } } };
+    const json = { 'application/json': { schema: { type: 'object', properties: Object.fromEntries(op.returns.map((k) => [k, {}])) } } };
+    const result = { description: 'Result', content: op.name === 'render_avatar' ? { 'image/png': { schema: { type: 'string', format: 'binary' } } } : json };
     (paths['/api/v1' + op.path] ??= {})[op.method.toLowerCase()] = {
       operationId: op.name, summary: op.title, description: op.description,
       parameters: [
@@ -274,6 +299,9 @@ function callTool(core: Core, op: Operation, given: unknown): Row {
     const call: Call = { client: label(sent.client_id, 'client_id', 80) ?? '', source: 'mcp', requestId: label(sent.request_id, 'request_id', 200) };
     if (sent.expected_revision !== undefined) call.expectedRevision = check(sent.expected_revision, revision, 'expected_revision') as number;
     const result = run(core, op, call, args);
+    if (op.name === 'render_avatar') {
+      return { content: [{ type: 'image', mimeType: 'image/png', data: result.image }], structuredContent: { view: result.view, revision: result.revision } };
+    }
     return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
   } catch (error) {
     const { body } = problem(error);

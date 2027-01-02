@@ -6,8 +6,10 @@ COPY src ./src
 RUN npm run build
 
 FROM node:24-bookworm-slim
+# compose.preview.yaml adds Chromium, so setup previews can be rendered for an agent.
+ARG PREVIEW_BROWSER=0
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates \
+  && apt-get install -y --no-install-recommends ca-certificates $([ "$PREVIEW_BROWSER" = 1 ] && echo chromium) \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./

@@ -17,6 +17,8 @@ import { Checker } from './service/checker.js';
 import { deploymentKey, Sender } from './service/webhooks.js';
 import { contextOf, linkTryon, nativeFit, projectFit } from './service/fit.js';
 import { wishes } from './service/items.js';
+import { templateRenderer } from './service/preview.js';
+import { configureSetup, showsMannequin, startBuilder } from './service/setup.js';
 import { InvalidRecord, openStore } from './store.js';
 
 // Compiled server lives at dist/server/serve.js; chdir to the repo root.
@@ -53,6 +55,7 @@ const CLIENT_MODULES = [
   'looks.js',
   'modals.js',
   'photos.js',
+  'setup.js',
   'shared-list.js',
   'studio-api.js',
   'watches.js',
@@ -73,6 +76,7 @@ const THREE_JSM_MODULES = [
 const files: Record<string, string> = {
   '/': 'public/index.html',
   '/portrait.glb': avatar,
+  '/mannequin.glb': 'public/mannequin.glb',
   ...Object.fromEntries(
     ['studio.css', 'variants.glb', 'wardrobe.png'].map((p) => ['/' + p, 'public/' + p]),
   ),
@@ -85,6 +89,11 @@ const files: Record<string, string> = {
   ),
 };
 
+if (list) {
+  const chromium = process.env.FITTING_ROOM_CHROMIUM;
+  configureSetup({ portrait: avatar === portrait ? avatar : undefined, render: chromium ? templateRenderer(chromium, files) : undefined });
+  startBuilder(list);
+}
 // Tailscale always uses separate, source-restricted listeners, even in the image.
 const tailscale = Boolean(personal && process.env.FITTING_ROOM_TAILSCALE === '1');
 const bind = tailscale ? '127.0.0.1' : process.env.FITTING_ROOM_HOST || '127.0.0.1';
@@ -213,7 +222,7 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
     res.writeHead(404).end();
     return;
   }
-  const file = files[path];
+  const file = path === '/portrait.glb' && list && showsMannequin(list) ? 'public/mannequin.glb' : files[path];
   const ext = file.split('.').pop() || '';
   res.writeHead(200, {
     'Content-Type': mime[ext] || 'application/octet-stream',
