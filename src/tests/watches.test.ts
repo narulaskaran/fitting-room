@@ -372,3 +372,44 @@ test('the watch summary is only for the studio’s own pages', async (t) => {
   assert.equal((await studio.send('GET', '/api/studio/watching/seen', own)).status, 405);
   assert.equal((await studio.send('GET', '/api/v1/watching')).status, 403, 'agents have their own operations');
 });
+
+test('percentage thresholds never round upward and never move with the offer', async t => {
+  const {store,advance,active,alerts,edit,watch} = lab(t);
+  const drop = {baseline_minor:10001,bps:2000,source:'Sample listing',date:'2001-01-01'};
+  store.price='100.01';
+  const id = await active({drop,max_minor:null});
+  store.price='80.01';
+  await advance(400);
+  assert.equal(alerts().length,0);
+  store.price='80.00';
+  await advance(400);
+  assert.equal(alerts().length,1);
+  assert.equal(watch(id).drop.baseline_minor,10001);
+  assert.throws(()=>edit(id,{drop:null}),{code:'invalid_input'});
+  edit(id,{max_minor:7500});
+  await advance(400);
+  assert.equal(alerts()[0].current,false);
+});
+
+test('a cap and a drop must both pass, and either can be removed while the other stays', async (t) => {
+  const { store, advance, active, alerts, edit, watch, create, run } = lab(t);
+  const drop = { baseline_minor: 10_000, bps: 2000, source: 'Sample listing', date: '2029-12-01' };
+  store.price = '90.00';
+  const id = await active({ drop, max_minor: 7500 });
+  store.price = '75.01';
+  await advance(400);
+  assert.equal(alerts().length, 0, 'the drop passes but the cap does not');
+  store.price = '75.00';
+  await advance(400);
+  assert.equal(alerts().length, 1);
+  assert.deepEqual([alerts()[0].data.max_minor, alerts()[0].data.drop], [7500, drop]);
+  edit(id, { max_minor: null });
+  await advance(1);
+  assert.equal(watch(id).max_minor, null);
+  assert.equal(alerts()[0].current, true, 'the alerted price still qualifies');
+  assert.equal(alerts().length, 1);
+  assert.throws(() => create({ max_minor: undefined, currency: 'EUR' }), { code: 'invalid_input' });
+  for (const date of ['2029-02-30', '2031-01-01']) assert.throws(() => edit(id, { drop: { ...drop, date } }), { code: 'invalid_input' }, date);
+  for (const bad of [{ ...drop, bps: 10_000 }, { ...drop, bps: 0 }, { ...drop, baseline_minor: 0 }, { ...drop, source: ' ' }]) assert.throws(() => edit(id, { drop: bad }), { code: 'invalid_input' });
+  assert.equal(run('get_capabilities').features.percentage_drops, true);
+});

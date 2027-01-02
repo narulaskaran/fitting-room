@@ -1,15 +1,26 @@
 // How the studio's own pages talk to the server's records.
+import { formatMinor } from '../shared/money.js';
+
 export interface Affected {
   id: string;
   options: Record<string, string>;
   currency: string;
-  max_minor: number;
+  max_minor: number | null;
+  drop?: { baseline_minor: number; bps: number; source: string; date: string } | null;
 }
 /** Price watches a change would pause, and the revisions to name when going ahead. */
 export interface Held {
   watches: Record<string, number>;
   affected: Affected[];
   archived?: boolean;
+}
+
+/** The limits of a watch in words. Every one that is set has to pass. */
+export function ruleText(w: Pick<Affected, 'currency' | 'max_minor' | 'drop'>): string {
+  return [
+    w.max_minor && 'at or below ' + formatMinor(w.max_minor, w.currency),
+    w.drop && `at least ${w.drop.bps / 100}% below ${formatMinor(w.drop.baseline_minor, w.currency)}`,
+  ].filter(Boolean).join(' and ');
 }
 
 export class ApiError extends Error {

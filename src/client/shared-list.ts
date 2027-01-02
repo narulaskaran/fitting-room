@@ -1,10 +1,9 @@
 // The shared clothing list inside Considering. The server owns the records, so
 // every open reads them again and a save never overwrites a change made elsewhere.
 import { escapeHtml } from '../shared/html.js';
-import { formatMinor } from '../shared/money.js';
 import { optionsFrom, type OptionRow, rowsOf } from '../shared/options.js';
 import { byId, maybeById, modal, modalBody, popup, staying, toast } from './dom.js';
-import { type Affected, api, ApiError, type Held, messageOf, newKey, optionText } from './studio-api.js';
+import { type Affected, api, ApiError, type Held, messageOf, newKey, optionText, ruleText } from './studio-api.js';
 
 export interface Item {
   id: string;
@@ -81,7 +80,7 @@ let cursor: string | null = null;
 let view = 0;
 
 const categories: Array<[string, string]> = [['', 'Not set'], ['tops', 'Tops'], ['pants', 'Pants'], ['shorts', 'Shorts'], ['shoes', 'Shoes'], ['other', 'Other']];
-const watchText = (w: Affected): string => `${optionText(w.options) || 'This listing'}, at or below ${formatMinor(w.max_minor, w.currency)}`;
+const watchText = (w: Affected): string => `${optionText(w.options) || 'This listing'}, ${ruleText(w)}`;
 const flags = (i: Item): string => [i.wanted && 'Wanted', i.owned === true && 'Owned', i.owned === false && 'Not owned', i.liked && 'Liked', i.archived && 'Archived'].filter(Boolean).join(' · ');
 const views = { checked: 'Checked pages', list: 'My list', watches: 'Price watches' };
 export const tabs = (active: keyof typeof views): string =>

@@ -133,7 +133,7 @@ function requireWatches(core: Core, item: string, read: Record<string, number> =
   throw new ServiceError(
     missing ? 428 : 412, missing ? 'watch_revisions_required' : 'revision_conflict',
     'This change pauses price watches. Read them and send their current revisions in watch_revisions.',
-    { watches: live, affected: affected.map(({ id, data }) => ({ id, options: data.target.options, currency: data.currency, max_minor: data.max_minor })) },
+    { watches: live, affected: affected.map(({ id, data }) => ({ id, options: data.target.options, currency: data.currency, max_minor: data.max_minor, ...(data.drop && { drop: data.drop }) })) },
   );
 }
 

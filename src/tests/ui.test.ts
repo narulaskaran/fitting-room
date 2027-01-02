@@ -221,6 +221,18 @@ test('watches can be started, confirmed, edited, paused and retired on the websi
   await page.see('every 120 min');
   assert.deepEqual((await watches()).map((w) => [w.max_minor, w.interval_minutes]), [[4000, 120]]);
 
+  // A drop needs its reference, and clearing the cap leaves only the drop.
+  await page.type('#watchform [name="pct"]', '20');
+  await page.click('#watchform button.primary');
+  await page.until('document.querySelector("#toast").textContent.includes("reference price")');
+  await page.type('#watchform [name="baseline"]', '60');
+  await page.type('#watchform [name="source"]', 'Sample listing');
+  await page.type('#watchform [name="date"]', '2020-01-02');
+  await page.type('#watchform [name="cap"]', '');
+  await page.click('#watchform button.primary');
+  await page.see('at least 20% below $60.00');
+  assert.deepEqual((await watches()).map((w) => [w.max_minor, w.drop]), [[null, { baseline_minor: 6000, bps: 2000, source: 'Sample listing', date: '2020-01-02' }]]);
+
   await page.click('[data-do="pause"]');
   await page.has('[data-do="resume"]');
   await page.click('[data-do="resume"]');
@@ -272,7 +284,7 @@ test('alerts, failures and delivery trouble show on the website until dealt with
 
   await page.click(`[data-manage="${id}"]`);
   await page.see('Variant 11');
-  await page.see('At or below $75.00');
+  await page.see('at or below $75.00, checked every');
 
   await page.click('#watchback');
   await page.see('Loose Tee');

@@ -90,10 +90,16 @@ Saving a link never opens it. Watching its price does.
 A watch belongs to one item and one exact variant. The studio server checks it on its own schedule, without an agent or a model. The owner can [manage watches on the website](workflow.md#price-watches) too, and changes from either side show in the other. Agents read `list_alerts` to learn what happened, and you can have the studio [send notifications](notifications.md) to a receiver of yours.
 
 1. Save the item with its listing link and chosen options, such as size and color.
-2. Create the watch with the item's revision, the store's `currency` and `max_minor`, the highest price you would pay per item in the currency's smallest unit (`7500` is 75.00 USD). `interval_minutes` is how often to check: 360 unless you say otherwise, from 15 to 43200.
+2. Create the watch with the item's revision, the store's `currency` and at least one limit: `max_minor`, the highest price you would pay per item in the currency's smallest unit (`7500` is 75.00 USD), or a [percentage drop](#percentage-drops). `interval_minutes` is how often to check: 360 unless you say otherwise, from 15 to 43200.
 3. Read the watch. Show the person `discovered` (product, variant, price and stock) and confirm it with `update_watch` and `confirm: { product_id, variant_id }`. A watch given the store's `product_id` and complete options confirms itself.
 
-A price at or under the limit, in stock, creates one alert. The same or a higher price stays quiet. A lower price alerts again, as does a new dip after a sellout or a price above the limit.
+### Percentage drops
+
+`drop` asks for a price at least so far below one the person saw. It holds `baseline_minor`, a price of this exact variant in the watch's currency, `bps`, the drop in hundredths of a percent (`2000` is 20%, from 1 to 9999), `source`, where it was seen, and `date`, when (`YYYY-MM-DD`). Confirm all four with the person. The reference never moves with later checks. With `max_minor` too, both must pass. Send `drop: null` or `max_minor: null` to remove one and keep the other.
+
+### Alerts
+
+A price that meets every limit, in stock, creates one alert. The same or a higher price stays quiet. A lower price alerts again, as does a new dip after a sellout or a price above the limit.
 
 Only stores that publish each variant's price and stock as structured data (JSON-LD) work. Anything unclear counts as unknown, with the reason in `failure`, and never alerts. A page-wide or "from" price, a member or expired price, a similar variant, an offer for another region and "online only" without plain stock don't count. A redirect to another page counts as unknown too, and a store that asks for fewer requests is left alone for as long as it asked.
 

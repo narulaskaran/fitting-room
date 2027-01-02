@@ -27,7 +27,9 @@ export interface Watch {
   paused_reason: string | null;
   target: Target;
   currency: string;
-  max_minor: number;
+  max_minor: number | null;
+  /** A fixed reference the person confirmed for this variant. It never moves with the offer. */
+  drop?: { baseline_minor: number; bps: number; source: string; date: string } | null;
   interval_minutes: number;
   /** Set once the exact product and variant are known to be the intended ones. */
   confirmed: boolean;
@@ -138,6 +140,22 @@ const twinOf = (core: Core, id: string, data: Pick<Watch, 'target' | 'currency'>
 
 const duplicate = (id: string) => new ServiceError(409, 'duplicate_watch', 'This exact offer is already being watched', { watch_id: id });
 
+function validateLimits(w: Watch, now: number): void {
+  if (!w.max_minor && !w.drop) throw new ServiceError(400, 'invalid_input', 'max_minor: set a maximum, a percentage drop or both', { field: 'max_minor' });
+  if (!w.drop) return;
+  const date = Date.parse(w.drop.date);
+  // A day that has started somewhere counts, whatever time zone the person is in.
+  if (!Number.isFinite(date) || date > now + 14 * 60 * MINUTE || new Date(date).toISOString().slice(0, 10) !== w.drop.date) {
+    throw new ServiceError(400, 'invalid_input', 'drop.date: use a real observation date, today or earlier', { field: 'drop' });
+  }
+}
+
+/** Every limit that is set must pass. Whole numbers only, so a threshold is never rounded up. */
+function qualifies(w: Watch, price: number): boolean {
+  const drop = w.drop;
+  return (!w.max_minor || price <= w.max_minor) && (!drop || BigInt(price) * 10_000n <= BigInt(drop.baseline_minor) * BigInt(10_000 - drop.bps));
+}
+
 export function createWatch(core: Core, call: Call, args: Row): Receipt {
   return core.mutate('create_watch', call, args, () => {
     const a = args as Row & { item_id: string; item_revision: number; options?: Record<string, string> };
@@ -160,11 +178,12 @@ export function createWatch(core: Core, call: Call, args: Row): Receipt {
     const data: Watch = {
       item_id: item.id, status: 'pending', paused_reason: null,
       target: { url, product_id: (a.product_id as string) || null, variant_id: (a.variant_id as string) || null, options },
-      currency: a.currency as string, max_minor: a.max_minor as number,
+      currency: a.currency as string, max_minor: (a.max_minor ?? null) as Watch['max_minor'], drop: (a.drop ?? null) as Watch['drop'],
       interval_minutes: (a.interval_minutes as number) ?? limits.interval.default, confirmed: false, config: 1,
       discovered: null, choices: null, verified: null, stock_at: null, failures: 0, last_reason: null, last_attempt: null,
       fresh_since: now, paused_at: null, next_due: now, lease: 0, lease_until: null, period: null, incident: null,
     };
+    validateLimits(data, now);
     const kept = watches(core).filter((w) => w.data.status !== 'retired');
     const twin = twinOf(core, '', data);
     if (twin) throw duplicate(twin);
@@ -200,22 +219,25 @@ function matchesItem(core: Core, w: Watch): void {
   if (differs) throw new ServiceError(409, 'item_mismatch', 'The item’s link or options changed. Retire this watch and create a new one.');
 }
 
-const editable = ['status', 'paused_reason', 'target', 'max_minor', 'interval_minutes'] as const;
+const editable = ['status', 'paused_reason', 'target', 'max_minor', 'drop', 'interval_minutes'] as const;
 const settings = (w: Watch): Row => structuredClone(Object.fromEntries(editable.map((k) => [k, w[k]])));
 
 export function updateWatch(core: Core, call: Call, args: Row): Receipt {
   return core.mutate('update_watch', call, args, () => {
     const { id, status, confirm, max_minor, interval_minutes } = args as {
-      id: string; status?: 'active' | 'paused' | 'retired'; confirm?: { product_id: string; variant_id: string }; max_minor?: number; interval_minutes?: number;
+      id: string; status?: 'active' | 'paused' | 'retired'; confirm?: { product_id: string; variant_id: string }; max_minor?: number | null; interval_minutes?: number;
     };
     const doc = core.require<Watch>('watch', id);
     core.expect(call, doc);
     const w = doc.data;
     if (w.status === 'retired') throw new ServiceError(409, 'watch_retired', 'A retired watch cannot be changed. Create a new one.');
     const before = settings(w);
-    const limitChanged = max_minor !== undefined && max_minor !== w.max_minor;
+    const limitChanged = (max_minor !== undefined && max_minor !== w.max_minor) ||
+      (args.drop !== undefined && core.digest(args.drop) !== core.digest(w.drop ?? null));
+    if (args.drop !== undefined) w.drop = args.drop as Watch['drop'];
     const intervalChanged = interval_minutes !== undefined && interval_minutes !== w.interval_minutes;
     if (max_minor !== undefined) w.max_minor = max_minor;
+    validateLimits(w, core.now());
     if (interval_minutes !== undefined) w.interval_minutes = interval_minutes;
     let job: string | undefined;
 
@@ -253,7 +275,7 @@ export function updateWatch(core: Core, call: Call, args: Row): Receipt {
       discardQueued(core, id);
       // An earlier alert still covers this period only if the last verified offer meets the new limit too.
       const seen = w.verified;
-      if (w.period && !(seen?.in_stock && seen.price_minor !== null && seen.price_minor <= w.max_minor)) {
+      if (w.period && !(seen?.in_stock && seen.price_minor !== null && qualifies(w, seen.price_minor))) {
         endAlerts(core, id, 'price.qualified', 'limit_changed');
         w.period = null;
       }
@@ -432,10 +454,10 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
       ? { ...offer, price_minor: w.verified?.price_minor ?? null, at: w.verified?.at ?? now }
       : { ...offer, at: now };
 
-    if (offer.in_stock && offer.price_minor !== null && offer.price_minor <= w.max_minor) {
+    if (offer.in_stock && offer.price_minor !== null && qualifies(w, offer.price_minor)) {
       if (!w.period || offer.price_minor < w.period.lowest) {
         endAlerts(core, doc.id, 'price.qualified', 'superseded');
-        const data = { watch_id: doc.id, revision: doc.revision + (activated ? 1 : 0), observed_at: core.iso(now), item_id: w.item_id, price_minor: offer.price_minor, max_minor: w.max_minor, currency: w.currency, variant_id: offer.variant_id, options: w.target.options, url: w.target.url };
+        const data = { watch_id: doc.id, revision: doc.revision + (activated ? 1 : 0), observed_at: core.iso(now), item_id: w.item_id, price_minor: offer.price_minor, max_minor: w.max_minor, drop: w.drop ?? null, currency: w.currency, variant_id: offer.variant_id, options: w.target.options, url: w.target.url };
         emit(core, 'price.qualified', doc.id, data, ['price', doc.id, w.target, w.currency, offer.price_minor, claim.attempt]);
         w.period = { lowest: offer.price_minor };
       }
@@ -515,7 +537,7 @@ function watchView(core: Core, doc: Doc<Watch>): Row {
   };
   return {
     id: doc.id, revision: doc.revision, item_id: w.item_id, item_name: core.doc<Item>('item', w.item_id)?.data.name ?? null,
-    status: w.status, paused_reason: w.paused_reason, target: w.target, currency: w.currency, max_minor: w.max_minor,
+    status: w.status, paused_reason: w.paused_reason, target: w.target, currency: w.currency, max_minor: w.max_minor, drop: w.drop ?? null,
     interval_minutes: w.interval_minutes, health: healthOf(core, w),
     last_verified: w.verified && { ...show(w.verified), at: at(w.verified.at), stock_at: at(w.stock_at) },
     discovered: w.status === 'pending' ? show(w.discovered) : null,

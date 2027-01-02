@@ -5,7 +5,7 @@ import { decimalOf, formatMinor, parseMinor } from '../shared/money.js';
 import { fold } from '../shared/options.js';
 import { byId, maybeById, modal, modalBody, popup, staying, toast } from './dom.js';
 import { type Item, type ListContext, tabs, wireTabs } from './shared-list.js';
-import { api, ApiError, messageOf, newKey, optionText } from './studio-api.js';
+import { type Affected, api, ApiError, messageOf, newKey, optionText, ruleText } from './studio-api.js';
 
 interface Offer {
   product_id: string;
@@ -26,7 +26,8 @@ interface Watch {
   health: string;
   target: { url: string; product_id: string | null; variant_id: string | null; options: Record<string, string> };
   currency: string;
-  max_minor: number;
+  max_minor: number | null;
+  drop: Affected['drop'];
   interval_minutes: number;
   last_verified: (Offer & { at: string; stock_at: string | null }) | null;
   discovered: Offer | null;
@@ -47,7 +48,7 @@ interface Alert {
   at: string;
   current: boolean;
   ended_reason: string | null;
-  data: { price_minor?: number; max_minor?: number; currency?: string; options?: Record<string, string>; reason?: string };
+  data: { price_minor?: number; max_minor?: number | null; drop?: Affected['drop']; currency?: string; options?: Record<string, string>; reason?: string };
   delivery: { state: string; attempts?: number; last_error?: string | null; next_attempt_at?: string | null };
 }
 type State =
@@ -114,6 +115,49 @@ export async function refreshMark(): Promise<void> {
   byId('watchcount').textContent = count ? String(count) : '!';
 }
 
+// ---------- The price rule ----------
+
+/** The limit fields exactly as typed. */
+interface RuleFields {
+  cap: string;
+  pct: string;
+  baseline: string;
+  source: string;
+  date: string;
+}
+const ruleFields = (w?: Watch): RuleFields => ({
+  cap: w?.max_minor ? decimalOf(w.max_minor, w.currency) : '',
+  pct: w?.drop ? String(w.drop.bps / 100) : '',
+  baseline: w?.drop ? decimalOf(w.drop.baseline_minor, w.currency) : '',
+  source: w?.drop?.source ?? '',
+  date: w?.drop?.date ?? '',
+});
+
+/** What the fields mean, or what is wrong with them. A percentage left empty means no drop rule. */
+function readRule(f: RuleFields, currency: string): Pick<Watch, 'max_minor' | 'drop'> | string {
+  const max_minor = f.cap.trim() ? parseMinor(f.cap, currency) : null;
+  if (f.cap.trim() && max_minor === null) return `Enter the most you would pay, in ${currency}.`;
+  if (!f.pct.trim()) {
+    return max_minor === null ? `Enter the most you would pay, in ${currency}, or a percentage drop.` : { max_minor, drop: null };
+  }
+  const bps = /^\d{1,2}(\.\d{1,2})?$/.test(f.pct.trim()) ? Math.round(Number(f.pct) * 100) : 0;
+  if (!bps) return 'Enter a drop from 0.01 to 99.99 percent.';
+  const baseline_minor = parseMinor(f.baseline, currency);
+  if (baseline_minor === null) return `Enter the reference price you saw for this exact variant, in ${currency}.`;
+  if (!f.source.trim()) return 'Say where you saw the reference price.';
+  if (!f.date) return 'Say when you saw the reference price.';
+  return { max_minor, drop: { baseline_minor, bps, source: f.source.trim(), date: f.date } };
+}
+
+const ruleInputs = (f: RuleFields, currency: string): string =>
+  `<label>Maximum price${currency ? ` (${e(currency)})` : ''}<input name="cap" inputmode="decimal" value="${e(f.cap)}"></label>
+  <details${f.pct ? ' open' : ''}><summary>Or a drop from a price you saw</summary>
+  <label>At least this percent lower<input name="pct" inputmode="decimal" value="${e(f.pct)}"></label>
+  <label>Reference price of this exact variant<input name="baseline" inputmode="decimal" value="${e(f.baseline)}"></label>
+  <label>Where you saw it<input name="source" maxlength="200" value="${e(f.source)}"></label>
+  <label>Date you saw it<input name="date" type="date" value="${e(f.date)}"></label>
+  <small>The reference stays as entered. With a maximum price too, both must pass.</small></details>`;
+
 // ---------- List and history ----------
 
 /** Tells a view apart from whatever replaced it, so a slow answer is dropped. */
@@ -167,7 +211,7 @@ function deliveryText(d: Alert['delivery']): string {
 
 function alertText(a: Alert, seen: number): string {
   const what = a.type === 'price.qualified'
-    ? `${amount(a.data.price_minor, a.data.currency)}, at or below ${amount(a.data.max_minor, a.data.currency)}`
+    ? `${amount(a.data.price_minor, a.data.currency)}, ${ruleText({ currency: a.data.currency!, max_minor: a.data.max_minor ?? null, drop: a.data.drop })}`
     : `Could not be checked: ${words(a.data.reason ?? 'unknown')}`;
   return `<div class="row"><div class="grow"><strong>${a.sequence > seen ? '<span class="mark">New</span> ' : ''}${e(a.item_name ?? 'Removed piece')} · ${e(what)}</strong>
     <small>${e([a.data.options && optionText(a.data.options), when(a.at), a.current ? 'Still applies' : 'Ended: ' + words(a.ended_reason ?? 'unknown')].filter(Boolean).join(' · '))}</small>
@@ -225,7 +269,7 @@ export async function openWatches(ctx: ListContext): Promise<void> {
         ? watches
             .map(
               (w) => `<div class="row"><div class="grow"><strong>${e(w.item_name ?? 'Removed piece')} · ${e(healthText[w.health] ?? w.health)}</strong>
-        <small>${e([optionText(w.target.options), 'At or below ' + amount(w.max_minor, w.currency), `Every ${w.interval_minutes} min`].filter(Boolean).join(' · '))}</small>
+        <small>${e([optionText(w.target.options), 'Alert ' + ruleText(w), `Every ${w.interval_minutes} min`].filter(Boolean).join(' · '))}</small>
         <small>${e(`Last verified ${w.last_verified ? `${when(w.last_verified.stock_at)}: ${w.last_verified.in_stock ? amount(w.last_verified.price_minor, w.currency) : 'sold out'}` : 'never'} · Next check ${w.next_check_at ? when(w.next_check_at) : 'none'}`)}</small>
         ${w.failure ? `<small class="warn">${e(w.failure.action)}</small>` : ''}
         <div class="links"><button class="link" data-manage="${e(w.id)}">Manage</button></div></div></div>`,
@@ -260,7 +304,7 @@ window.addEventListener('focus', () => {
 // ---------- One watch ----------
 
 /** What was typed and not yet saved, kept so a refresh or a conflict never loses it. */
-const typed = new Map<string, { cap?: string; interval?: string }>();
+const typed = new Map<string, Partial<RuleFields & { interval: string }>>();
 
 interface Options {
   notice?: string;
@@ -299,14 +343,15 @@ async function openWatch(ctx: ListContext, id: string, { notice = '', follow = 1
     ${w.paused_reason && w.status === 'paused' && w.paused_reason !== 'requested' ? `<p class="warn">Paused: ${e(words(w.paused_reason))}.</p>` : ''}
     ${fact('Variant', [optionText(w.target.options) || 'No options chosen', w.target.product_id && 'Product ' + w.target.product_id, w.target.variant_id && 'Variant ' + w.target.variant_id].filter(Boolean).join(' · '))}
     <p><a class="link" href="${e(w.target.url)}" target="_blank" rel="noopener noreferrer">Listing ↗</a></p>
-    ${fact('Limit', `At or below ${amount(w.max_minor, w.currency)}, every ${w.interval_minutes} min`)}
+    ${fact('Alert', `${ruleText(w)}, checked every ${w.interval_minutes} min`)}
+    ${w.drop ? fact('Reference price', `${amount(w.drop.baseline_minor, w.currency)}, seen ${w.drop.date}: ${w.drop.source}`) : ''}
     ${fact('Last verified', v ? `${when(v.stock_at)}: ${v.in_stock ? amount(v.price_minor, w.currency) : 'Sold out'}` : 'Never')}
     ${fact('Last attempt', when(w.last_attempt_at) + (w.consecutive_failures ? `, ${w.consecutive_failures} failed in a row` : ''))}
     ${fact('Next check', w.next_check_at ? when(w.next_check_at) : 'None scheduled')}
-    ${d ? `<div class="warn"><p>Is this the exact item you want?</p><p>${e(offer(d))}</p><button class="outline" data-do="confirm">Yes, watch this one</button></div>` : ''}
+    ${d ? `<div class="warn"><p>Is this the exact item you want?</p><p>${e(offer(d))}</p>${w.drop ? `<p>Your reference price of ${e(amount(w.drop.baseline_minor, w.currency))} must be for this same one.</p>` : ''}<button class="outline" data-do="confirm">Yes, watch this one</button></div>` : ''}
     ${choices.length ? `<div><p><strong>Choose the one to watch</strong></p>${choices.map((c, n) => `<button class="outline" data-choice="${n}">${e(optionText(c))}</button>`).join(' ')}</div>` : ''}
     ${retired ? '<p>This watch is retired. Its history stays.</p>' : `<form id="watchform" data-watch="${e(id)}" novalidate>
-      <label>Maximum price (${e(w.currency)})<input name="cap" inputmode="decimal" value="${e(draft?.cap ?? decimalOf(w.max_minor, w.currency))}"></label>
+      ${ruleInputs({ ...ruleFields(w), ...draft }, w.currency)}
       <label>Check every (minutes)<input name="interval" type="number" min="${state.interval.minimum}" max="${state.interval.maximum}" value="${e(draft?.interval ?? w.interval_minutes)}"></label>
       <button class="primary wide">Save changes</button></form>
     <div class="checks">${w.status === 'paused'
@@ -345,22 +390,22 @@ async function openWatch(ctx: ListContext, id: string, { notice = '', follow = 1
 
   const form = maybeById<HTMLFormElement>('watchform');
   if (form) {
-    const cap = form.elements.namedItem('cap') as HTMLInputElement;
-    const interval = form.elements.namedItem('interval') as HTMLInputElement;
-    cap.oninput = () => typed.set(id, { ...typed.get(id), cap: cap.value });
-    interval.oninput = () => typed.set(id, { ...typed.get(id), interval: interval.value });
+    form.querySelectorAll('input').forEach((input) => (input.oninput = () => typed.set(id, { ...typed.get(id), [input.name]: input.value })));
     form.onsubmit = (event) => {
       event.preventDefault();
       // Only what was edited is sent, so a value changed elsewhere is not put back.
-      const edited = typed.get(id) ?? {};
-      const body: { max_minor?: number; interval_minutes?: number } = {};
-      if (edited.cap !== undefined) {
-        const minor = parseMinor(edited.cap, w.currency);
-        if (minor === null) return toast(`Enter a price in ${w.currency}.`);
-        if (minor !== w.max_minor) body.max_minor = minor;
+      const { interval, ...edited } = typed.get(id) ?? {};
+      const body: { max_minor?: number | null; drop?: Watch['drop']; interval_minutes?: number } = {};
+      if (Object.keys(edited).length) {
+        const rule = readRule({ ...ruleFields(w), ...edited }, w.currency);
+        if (typeof rule === 'string') return toast(rule);
+        if (edited.cap !== undefined && rule.max_minor !== w.max_minor) body.max_minor = rule.max_minor;
+        const dropTyped = Object.keys(edited).some((k) => k !== 'cap');
+        const before = readRule(ruleFields(w), w.currency) as Watch;
+        if (dropTyped && JSON.stringify(rule.drop) !== JSON.stringify(before.drop)) body.drop = rule.drop;
       }
-      if (edited.interval !== undefined) {
-        const minutes = Number(edited.interval);
+      if (interval !== undefined) {
+        const minutes = Number(interval);
         const { minimum, maximum } = state.interval;
         if (!Number.isInteger(minutes) || minutes < minimum || minutes > maximum) return toast(`Use whole minutes from ${minimum} to ${maximum}.`);
         if (minutes !== w.interval_minutes) body.interval_minutes = minutes;
@@ -408,6 +453,8 @@ async function openWatch(ctx: ListContext, id: string, { notice = '', follow = 1
 
 /** A different set of options is a different watch: create it, then retire the one that could not tell which. */
 async function choose(ctx: ListContext, old: Watch, choice: Record<string, string>): Promise<void> {
+  // A reference price belongs to one variant, so the person says it is this one.
+  if (old.drop && !confirm(`Is your reference price of ${amount(old.drop.baseline_minor, old.currency)} for ${optionText(choice)}?`)) return;
   const buttons = modalBody().querySelectorAll<HTMLButtonElement>('[data-choice]');
   buttons.forEach((b) => (b.disabled = true));
   view++;
@@ -416,7 +463,7 @@ async function choose(ctx: ListContext, old: Watch, choice: Record<string, strin
     const item = await api<Item>('GET', '/items/' + old.item_id);
     const options = Object.fromEntries(Object.entries({ ...old.target.options, ...choice }).filter(([k]) => !Object.keys(item.options).some((own) => fold(own) === fold(k))));
     const made = await change<{ id: string }>('POST', '/watches', {
-      item_id: old.item_id, item_revision: item.revision, currency: old.currency, max_minor: old.max_minor, interval_minutes: old.interval_minutes, options,
+      item_id: old.item_id, item_revision: item.revision, currency: old.currency, max_minor: old.max_minor, drop: old.drop, interval_minutes: old.interval_minutes, options,
     });
     await change('PATCH', '/watches/' + old.id, { status: 'retired' }, old.revision).catch(() => toast('The earlier watch is still listed. Retire it from All watches.'));
     if (stay()) await openWatch(ctx, made.id);
@@ -428,7 +475,7 @@ async function choose(ctx: ListContext, old: Watch, choice: Record<string, strin
 
 // ---------- A new watch ----------
 
-const drafts = new Map<string, { currency: string; cap: string; interval: string }>();
+const drafts = new Map<string, RuleFields & { currency: string; interval: string }>();
 
 export async function watchItem(ctx: ListContext, itemId: string): Promise<void> {
   const mine = open('Watch price', '<p>Loading…</p>');
@@ -445,16 +492,16 @@ export async function watchItem(ctx: ListContext, itemId: string): Promise<void>
   if (!here(mine) || !state.started) return;
   reload = null;
   const interval = state.interval;
-  const draft = drafts.get(itemId) ?? { currency: 'USD', cap: '', interval: String(interval.default) };
+  const draft = drafts.get(itemId) ?? { currency: 'USD', interval: String(interval.default), ...ruleFields() };
   drafts.set(itemId, draft);
   byId('watching').innerHTML = `<button class="link" id="watchback">← My list</button>
     <h3>${e([item.brand, item.name].filter(Boolean).join(' · '))}</h3>
     <p>${e(optionText(item.options) || 'No options chosen yet')}. Edit the piece to change them.</p>
     ${item.url ? `<p><a class="link" href="${e(item.url)}" target="_blank" rel="noopener noreferrer">Listing ↗</a></p>` : '<p class="warn">Add a link to this piece first.</p>'}
-    ${existing.map((w, n) => `<p>Already watched: ${e(optionText(w.target.options) || 'this listing')} at or below ${e(amount(w.max_minor, w.currency))} <button class="link" data-open="${n}">Open</button></p>`).join('')}
+    ${existing.map((w, n) => `<p>Already watched: ${e(optionText(w.target.options) || 'this listing')} ${e(ruleText(w))} <button class="link" data-open="${n}">Open</button></p>`).join('')}
     <form id="newwatch" novalidate><fieldset>
       <label>Currency the store charges in<input name="currency" maxlength="3" value="${e(draft.currency)}"></label>
-      <label>Maximum price<input name="cap" inputmode="decimal" value="${e(draft.cap)}"></label>
+      ${ruleInputs(draft, '')}
       <label>Check every (minutes)<input name="interval" type="number" min="${interval.minimum}" max="${interval.maximum}" value="${e(draft.interval)}"></label>
       <p class="warn" role="alert" id="watchproblem" hidden></p>
       <button class="primary wide"${item.url ? '' : ' disabled'}>Start watching</button>
@@ -474,8 +521,8 @@ export async function watchItem(ctx: ListContext, itemId: string): Promise<void>
     event.preventDefault();
     const currency = draft.currency.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency)) return problem('Use a three letter currency code, such as USD.');
-    const minor = parseMinor(draft.cap, currency);
-    if (minor === null) return problem(`Enter the most you would pay, in ${currency}.`);
+    const rule = readRule(draft, currency);
+    if (typeof rule === 'string') return problem(rule);
     const minutes = Number(draft.interval);
     if (!Number.isInteger(minutes) || minutes < interval.minimum || minutes > interval.maximum) return problem(`Use whole minutes from ${interval.minimum} to ${interval.maximum}.`);
     problem('');
@@ -483,7 +530,7 @@ export async function watchItem(ctx: ListContext, itemId: string): Promise<void>
     fields.disabled = true;
     const stay = staying();
     try {
-      const made = await change<{ id: string }>('POST', '/watches', { item_id: item.id, item_revision: item.revision, currency, max_minor: minor, interval_minutes: minutes });
+      const made = await change<{ id: string }>('POST', '/watches', { item_id: item.id, item_revision: item.revision, currency, ...rule, interval_minutes: minutes });
       drafts.delete(itemId);
       void refreshMark();
       if (stay()) await openWatch(ctx, made.id);

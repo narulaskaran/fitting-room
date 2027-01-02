@@ -42,10 +42,16 @@ const receipt = ['id', 'revision', 'replayed'] as const;
 const summary = ['id', 'revision', 'name', 'brand', 'category', 'url', 'retailer_ids', 'options', 'size_hint', 'note', 'wanted', 'owned', 'liked', 'archived', 'updated_at'];
 
 const money = (description: string): Schema => whole(description, 1, 999_999_999_999);
+const drop = optional(object({
+  baseline_minor: money('Confirmed reference price for this same variant and currency'),
+  bps: whole('Drop in basis points', 1, 9999),
+  source: text('Where the reference price came from', 200, { minLength: 1 }),
+  date: text('Date observed, YYYY-MM-DD', 10, { pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }),
+}, ['baseline_minor', 'bps', 'source', 'date'], 'A fixed price the person confirmed for this exact variant. With a maximum, both must pass. Null removes it.'));
 const interval = whole(`Minutes between checks, ${limits.interval.default} unless given`, limits.interval.minimum, limits.interval.maximum);
 const revisionNumber = whole('Revision you last read', 1, 999_999_999_999);
 const watchSummary = [
-  'id', 'revision', 'item_id', 'item_name', 'status', 'paused_reason', 'target', 'currency', 'max_minor', 'interval_minutes', 'health', 'last_verified',
+  'id', 'revision', 'item_id', 'item_name', 'status', 'paused_reason', 'target', 'currency', 'max_minor', 'drop', 'interval_minutes', 'health', 'last_verified',
   'discovered', 'available_options', 'last_attempt_at', 'consecutive_failures', 'failure', 'next_check_at', 'alerted_price_minor',
 ];
 const queued = [...receipt, 'job_id'];
@@ -70,7 +76,7 @@ export const operations: readonly Operation[] = [
     input: object({}), returns: ['version', 'instance_id', 'features', 'operations', 'limits', 'guidance'],
     run: (core) => ({
       version: API_VERSION, instance_id: core.meta<{ id: string }>('instance')!.id,
-      features: { list: true, watches: true, percentage_drops: false, webhooks: true, fit: false, setup: false, photo_fitting: false },
+      features: { list: true, watches: true, percentage_drops: true, webhooks: true, fit: false, setup: false, photo_fitting: false },
       operations: operations.map((op) => op.name),
       limits: {
         page_size: paging.limit.maximum,
@@ -126,12 +132,12 @@ export const operations: readonly Operation[] = [
     input: object({
       item_id: id, item_revision: revisionNumber,
       currency: text('Three letter currency code the store charges in', 3, { pattern: '^[A-Z]{3}$' }),
-      max_minor: money('Alert at or below this price, in minor units such as cents'),
+      drop, max_minor: optional(money('Maximum in minor units. Supply a cap or a drop.')),
       options: words('Further chosen options the item does not record, such as Width', 12),
       product_id: text('Store identifier for the product, if known. With complete options it skips confirmation.', 200, { minLength: 1 }),
       variant_id: text('Store identifier for the variant, if known', 200, { minLength: 1 }),
       interval_minutes: interval,
-    }, ['item_id', 'item_revision', 'currency', 'max_minor']),
+    }, ['item_id', 'item_revision', 'currency']),
     returns: queued, run: createWatch,
   },
   {
@@ -140,7 +146,7 @@ export const operations: readonly Operation[] = [
     input: object({
       id, status: { ...text('Resume, pause or retire'), enum: ['active', 'paused', 'retired'] },
       confirm: object({ product_id: text('discovered.product_id', 200), variant_id: text('discovered.variant_id', 200) }, ['product_id', 'variant_id'], 'The discovered variant the person confirmed'),
-      max_minor: money('New maximum price in minor units'), interval_minutes: interval,
+      drop, max_minor: optional(money('New maximum price in minor units. Null removes it if a drop remains.')), interval_minutes: interval,
     }, ['id']),
     returns: queued, run: updateWatch,
   },
