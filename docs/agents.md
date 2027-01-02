@@ -24,29 +24,32 @@ The review adds wishes and garments you have tried to the shared list. Nothing i
 
 First open the studio once in each browser you used before, so its records are on the server.
 
+The review file holds private data. Work on it in a temporary folder outside the checkout, so it can't end up in Git.
+
 ```sh
-docker compose exec fitting-room node dist/server/list-review.js plan
-docker compose cp fitting-room:/data/list-review.json .
+review=$(mktemp -d)   # readable only by you
+docker compose exec -T fitting-room node dist/server/list-review.js plan
+docker compose exec -T fitting-room cat /data/list-review.json > "$review/list-review.json"
 ```
 
-The file has one row per wish or garment, with its sources. Set each `decision`:
+The file has one row per wish or garment variant, with its sources. Different sizes, colors or store codes under one name are separate rows. Set each `decision`:
 
 | `decision` | What `apply` does |
 | --- | --- |
 | `create` | Adds `item` to the list. Edit its fields first if they are wrong |
-| `link` | Adds `item` to the existing item named in `target`, filling only what is empty |
+| `link` | Adds to the existing item named in `target`, filling only what is empty. `link_adds` under `matches` shows what that is for the proposed `item`. It never changes `wanted` or `liked` |
 | `skip` | Leaves it out, and does not offer it again |
 | `defer` | Leaves it for a later review |
 
-Wishes and explicit likes start as `create`. Everything else starts as `defer`. Ownership stays unknown unless you set `owned`.
+Wishes and explicit likes start as `create`. Everything else, including a name recorded more than one way, starts as `defer`. Ownership stays unknown unless you set `owned`.
 
 ```sh
-docker compose exec -T fitting-room node dist/server/list-review.js apply - < list-review.json
+docker compose exec -T fitting-room node dist/server/list-review.js apply - < "$review/list-review.json" && rm -rf "$review"
 ```
 
 Without Docker, edit the file in the data directory and run `apply` with no `-`.
 
-`apply` stops if your records changed since `plan`. Otherwise it copies the database and private files to `backups/` in the data directory, then saves all decisions together. Applying the same file again changes nothing. The file and backups hold private data, so delete copies you don't need.
+`apply` stops if your records changed since `plan`. Otherwise it copies the database, `fit.json`, the notes reading and the note files (not links to files) to `backups/` in the data directory, then saves all decisions together. Applying the same decisions again changes nothing, and changed decisions are refused. Backups hold private data, so delete ones you don't need.
 
 From then on the studio's **Considering** view shows wanted items from the list instead of the wishlist in your files. You can run `plan` again later to decide what you deferred or to pick up new records.
 

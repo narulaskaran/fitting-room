@@ -251,7 +251,9 @@ async function sendProfile(res: ServerResponse, refresh: boolean): Promise<void>
       profilePath && existsSync(profilePath)
         ? (JSON.parse(readFileSync(profilePath, 'utf8')) as Partial<ProfileData>)
         : null;
-    if (!base && !notes?.profile && !notes?.pending && !refresh) {
+    // A started list is shown even without any clothing files. The studio keeps its own defaults for the rest.
+    const listed = list && listStarted(list) ? { wishlist: wishes(list), wishlistFromList: true } : null;
+    if (!base && !notes?.profile && !notes?.pending && !refresh && !listed) {
       if (notes) res.setHeader('X-Notes-Enabled', '1');
       res.writeHead(204).end();
       return;
@@ -262,7 +264,7 @@ async function sendProfile(res: ServerResponse, refresh: boolean): Promise<void>
       JSON.stringify({
         ...data,
         // Once the shared list exists it alone says what is wanted. A notes refresh cannot change that.
-        ...(list && listStarted(list) ? { wishlist: wishes(list), wishlistFromList: true } : {}),
+        ...listed,
         notesEnabled: Boolean(notes),
         notesPending: Boolean(notes?.pending),
         notesLabel,

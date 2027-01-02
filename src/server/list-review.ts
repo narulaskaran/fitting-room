@@ -31,10 +31,11 @@ try {
   if (action === 'plan') {
     if (existsSync(file)) {
       const old = JSON.parse(readFileSync(file, 'utf8')) as Plan;
-      if (!(core.ready && core.meta('review.' + old.plan))) stop(`A review is already waiting at ${file}. Apply it, or delete it to start over.`);
+      // One with no rows holds no decisions, so nothing is lost by replacing it.
+      if (old.rows?.length !== 0 && !(core.ready && core.meta('review.' + old.plan))) stop(`A review is already waiting at ${file}. Apply it, or delete it to start over.`);
       rmSync(file);
     }
-    const plan = await buildPlan(core, store, where);
+    const { plan } = await buildPlan(core, store, where);
     for (const source of plan.sources) console.log(`${source.name}: ${source.state} (${source.entries})`);
     if (!plan.rows.length) console.log(`Nothing new to review. ${plan.reviewed_before} already decided.`);
     writeFileSync(file, JSON.stringify(plan, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
@@ -43,10 +44,8 @@ try {
     console.log('Read it, set each "decision" to create, link, skip or defer, then run: list-review.js apply');
   } else {
     if (!piped && !existsSync(file)) stop('Nothing to apply. Run: list-review.js plan');
-    const reviewed = readFileSync(piped ? 0 : file, 'utf8');
-    const result = await applyPlan(core, store, where, JSON.parse(reviewed) as Plan);
-    // Keep what was actually applied, so a later plan knows this one is finished.
-    if (piped) writeFileSync(file, reviewed, { mode: 0o600 });
+    // The waiting file is never written here. It may hold a different review than the one piped in.
+    const result = await applyPlan(core, store, where, JSON.parse(readFileSync(piped ? 0 : file, 'utf8')) as Plan);
     console.log(`${result.replayed ? 'Already applied' : 'Applied'}: ${result.created} added, ${result.linked} linked, ${result.skipped} skipped, ${result.unresolved} left undecided.`);
     console.log(`A backup from just before is in ${join(dir, 'backups', result.backup)}`);
   }
