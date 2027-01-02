@@ -1,57 +1,13 @@
 // Price watches end to end with a fake clock and made-up store pages.
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import { Checker } from '../server/service/checker.js';
-import { startList } from '../server/service/access.js';
 import { type Call, Core, type Row } from '../server/service/core.js';
-import { findOffer, type Target, UnknownOffer } from '../server/service/offers.js';
+import { UnknownOffer } from '../server/service/offers.js';
 import { execute } from '../server/service/operations.js';
 import { claimDue, readiness, settle } from '../server/service/watches.js';
-import { group, page, URL_, variant } from './pages.js';
+import { lab, MINUTE, nextKey } from './watching.js';
 import { access, scratch, startStudio } from './studio.js';
-
-const MINUTE = 60_000;
-let keys = 0;
-
-function lab(t: TestContext) {
-  const db = new DatabaseSync(join(scratch(t), 'studio.db'));
-  t.after(() => db.close());
-  let time = Date.UTC(2030, 0, 1);
-  const core = new Core(db, () => time);
-  startList(core, () => []);
-  const store = { price: '80.00', stock: 'InStock', fail: '', requests: 0 };
-  const source = async (target: Target) => {
-    store.requests++;
-    if (store.fail) throw new UnknownOffer(store.fail as 'blocked');
-    return findOffer(page(group([variant('11', 'Black', 'M', store.price, store.stock, store.price ? {} : { price: null }), variant('13', 'White', 'M', '1.00')])), URL_, target);
-  };
-  let checker = new Checker(core, source);
-  const call = (extra: Partial<Call> = {}): Call => ({ client: 'agent-a', source: 'http', requestId: 'k' + ++keys, ...extra });
-  const run = (name: string, args: Row = {}, extra: Partial<Call> = {}) => execute(core, name, call(extra), args) as any;
-  const item = run('create_item', { name: 'Plain Tee', url: URL_, options: { Color: 'Black', Size: 'M' } }).id as string;
-  const create = (extra: Row = {}) => run('create_watch', { item_id: item, item_revision: run('get_item', { id: item }).revision, currency: 'USD', max_minor: 7500, ...extra });
-  const advance = async (minutes: number) => {
-    time += minutes * MINUTE;
-    checker.tick();
-    await checker.idle();
-  };
-  const watch = (id: string) => run('get_watch', { id });
-  const edit = (id: string, args: Row) => run('update_watch', { id, ...args }, { expectedRevision: watch(id).revision });
-  /** A confirmed watch that has already run its first active check. */
-  const active = async (extra: Row = {}) => {
-    const { id } = create(extra);
-    await advance(0);
-    edit(id, { confirm: { product_id: 'g1', variant_id: '11' } });
-    await advance(0);
-    return id as string;
-  };
-  const events = (type: string, after = 0) => (run('list_alerts', { after }).alerts as any[]).filter((a) => a.type === type);
-  const alerts = (after = 0) => events('price.qualified', after);
-  const incidents = () => events('watch.degraded');
-  return { core, store, run, item, create, advance, watch, edit, active, alerts, incidents, source, restart: () => (checker = new Checker(new Core(db, () => time), source)) };
-}
 
 test('nothing is requested without a watch, and nothing alerts before the variant is confirmed', async (t) => {
   const { store, create, advance, watch, edit, alerts } = lab(t);
@@ -359,7 +315,7 @@ test('the server runs checks itself and refuses private addresses', async (t) =>
   const dir = scratch(t);
   const studio = await startStudio(t, dir);
   assert.equal(access(dir, 'on').status, 0);
-  const post = (path: string, body: object) => studio.send('POST', '/api/v1' + path, { 'Content-Type': 'application/json', 'X-Client-Id': 'a', 'Idempotency-Key': 'w' + ++keys }, JSON.stringify(body));
+  const post = (path: string, body: object) => studio.send('POST', '/api/v1' + path, { 'Content-Type': 'application/json', 'X-Client-Id': 'a', 'Idempotency-Key': 'w' + nextKey() }, JSON.stringify(body));
   const item = (await post('/items', { name: 'Plain Tee', url: 'http://127.0.0.1/p/tee' })).json;
   const made = await post('/watches', { item_id: item.id, item_revision: 1, currency: 'USD', max_minor: 100 });
   assert.equal(made.status, 201);

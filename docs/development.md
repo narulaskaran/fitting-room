@@ -10,7 +10,7 @@ Code map:
 - `src/client/fit.ts`: manual chart evaluation; `storage.ts`: browser storage and migration through `/api/store`.
 - `src/server/product.ts`: listing fetch and parsing; `charts.ts`: size table parsing; `agent.ts`: model integration.
 - `src/server/store.ts`: private SQLite database; `notes.ts`: notes hashing and distillation.
-- `src/server/service/`: shared clothing list. `schema.ts`: input validation; `core.ts`: transactions, revisions, receipts and activity; `items.ts`: list records; `operations.ts`: the command table; `http.ts`: `/api/v1`, `/mcp` and the studio's own `/api/studio`; `access.ts`: whether agents are let in.
+- `src/server/service/`: shared clothing list. `schema.ts`: input validation; `core.ts`: transactions, revisions, receipts and activity; `items.ts`: list records; `operations.ts`: the command table; `http.ts`: `/api/v1`, `/mcp` and the studio's own `/api/studio`; `access.ts`: whether agents are let in; `offers.ts`, `watches.ts` and `checker.ts`: price checks; `deliveries.ts` and `webhooks.ts`: notifications.
 - `src/server/agent-access.ts`: the command that turns agent access on or off.
 - `src/server/list-review.ts` and `service/review.ts`: the reviewed move of older records onto the shared list.
 - `src/server/serve.ts`: static assets and `/api/product`, `/api/fitcheck`, `/api/store`, `/api/notes` and `/api/image` routes.

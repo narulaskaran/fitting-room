@@ -14,6 +14,7 @@ import { listStarted, olderRecords } from './service/access.js';
 import { Core } from './service/core.js';
 import { apiRoute, healthRoute, mcpRoute, studioStart } from './service/http.js';
 import { Checker } from './service/checker.js';
+import { deploymentKey, Sender } from './service/webhooks.js';
 import { wishes } from './service/items.js';
 import { InvalidRecord, openStore } from './store.js';
 
@@ -31,6 +32,8 @@ const list = store ? new Core(store.db) : null;
 // Price checks run here, with or without agents connected. FITTING_ROOM_WATCHES=0 stops them.
 const watching = process.env.FITTING_ROOM_WATCHES !== '0';
 if (list && watching) new Checker(list).start();
+// Sends nothing until the owner sets a destination with webhook.ts.
+if (list) new Sender(list, () => deploymentKey(personal)).start();
 const portrait = personal ? resolve(personal, 'portrait.glb') : '';
 const avatar = portrait && existsSync(portrait) ? portrait : 'public/mannequin.glb';
 const profilePath = personal ? resolve(personal, 'fit.json') : '';

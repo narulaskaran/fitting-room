@@ -53,6 +53,9 @@ CREATE INDEX IF NOT EXISTS svc_attempts_watch ON svc_attempts(watch_id, seq);
 CREATE TABLE IF NOT EXISTS svc_events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, watch_id TEXT NOT NULL,
   at INTEGER NOT NULL, data TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, ended_at INTEGER, ended_reason TEXT);
+CREATE TABLE IF NOT EXISTS svc_deliveries (
+  event_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL,
+  deadline INTEGER NOT NULL, lease_until INTEGER, last_error TEXT, updated_at INTEGER NOT NULL);
 `;
 
 export class Core {

@@ -1,6 +1,7 @@
 // Price watches: pinned targets, exact decisions and durable attempts. Network
 // work happens in checker.ts. Everything here runs inside SQLite transactions.
 import { type Call, changes, type Core, type Doc, newId, type Receipt, type Row } from './core.js';
+import { cancelDeliveries, DAY, deliveryOf, enqueue, releaseDeliveries } from './deliveries.js';
 import type { Item } from './items.js';
 import { type Offer, reasons, type Target, type Unknown, variantParams } from './offers.js';
 import { fold, ServiceError } from './schema.js';
@@ -10,7 +11,8 @@ export const healths = ['verifying', 'needs_confirmation', 'ok', 'failing', 'nee
 export type Health = (typeof healths)[number];
 
 const MINUTE = 60_000;
-const DAY = 86_400_000;
+/** How long a notice about a gap waits for the first check after it. */
+const GRACE = 5 * MINUTE;
 export const limits = {
   interval: { minimum: 15, maximum: 43_200, default: 360 },
   watches: 200,
@@ -62,23 +64,26 @@ const holdOf = (core: Core, url: string): number => core.meta<number>('hold:' + 
 type EventType = 'price.qualified' | 'watch.degraded';
 const endAlerts = (core: Core, watch: string, type: EventType, reason: string): void => {
   core.run('UPDATE svc_events SET ended_at=?, ended_reason=? WHERE watch_id=? AND type=? AND ended_at IS NULL', core.now(), reason, watch, type);
+  cancelDeliveries(core, watch, reason, type);
 };
-const emit = (core: Core, type: EventType, watch: string, data: Row, fingerprint: unknown): void => {
+const emit = (core: Core, type: EventType, watch: string, data: Row, fingerprint: unknown, wait = 0): void => {
+  const id = newId('evt');
   core.run(
     'INSERT INTO svc_events(id,type,watch_id,at,data,fingerprint) VALUES (?,?,?,?,?,?)',
-    newId('evt'), type, watch, core.now(), JSON.stringify(data), core.digest(fingerprint),
+    id, type, watch, core.now(), JSON.stringify(data), core.digest(fingerprint),
   );
+  enqueue(core, id, wait);
 };
 
 /** One incident, and one event, however long the trouble lasts. */
-function degrade(core: Core, doc: Doc<Watch>): boolean {
+function degrade(core: Core, doc: Doc<Watch>, wait = 0): boolean {
   const w = doc.data;
   if (w.incident || !isLive(w) || healthOf(core, w) !== 'needs_attention') return false;
   w.incident = newId('inc');
   emit(core, 'watch.degraded', doc.id, {
     watch_id: doc.id, item_id: w.item_id, incident_id: w.incident, reason: w.last_reason ?? 'overdue',
     consecutive_failures: w.failures, last_verified_at: w.stock_at ? core.iso(w.stock_at) : null,
-  }, ['incident', w.incident]);
+  }, ['incident', w.incident], wait);
   return true;
 }
 
@@ -109,6 +114,7 @@ function pause(core: Core, doc: Doc<Watch>, reason: string): void {
   w.next_due = w.lease_until = null;
   w.config++;
   discardQueued(core, doc.id);
+  cancelDeliveries(core, doc.id, 'watch_paused');
 }
 
 /** Pause an item's running watches in the same transaction as the change that requires it. */
@@ -330,7 +336,7 @@ export function claimDue(core: Core, busy: Set<string>, slots: number): Claim[] 
         // The previous worker died. Count it and carry on with the same watch.
         core.run("UPDATE svc_attempts SET outcome='unknown', reason='interrupted', finished_at=? WHERE watch_id=? AND outcome='running'", now, watch.id);
         fail(core, w, 'interrupted');
-        degrade(core, watch);
+        degrade(core, watch, GRACE);
       }
       const attempt = queue(core, watch);
       w.lease++;
@@ -386,6 +392,7 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
     if ('reason' in outcome) {
       if (outcome.choices) w.choices = outcome.choices;
       fail(core, w, outcome.reason, outcome.retryAfter);
+      releaseDeliveries(core, doc.id);
       degrade(core, doc);
       core.touch('watch', doc);
       finish('unknown', outcome.reason);
@@ -426,7 +433,7 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
     if (offer.in_stock && offer.price_minor !== null && offer.price_minor <= w.max_minor) {
       if (!w.period || offer.price_minor < w.period.lowest) {
         endAlerts(core, doc.id, 'price.qualified', 'superseded');
-        const data = { watch_id: doc.id, item_id: w.item_id, price_minor: offer.price_minor, max_minor: w.max_minor, currency: w.currency, variant_id: offer.variant_id, options: w.target.options, url: w.target.url };
+        const data = { watch_id: doc.id, revision: doc.revision + (activated ? 1 : 0), observed_at: core.iso(now), item_id: w.item_id, price_minor: offer.price_minor, max_minor: w.max_minor, currency: w.currency, variant_id: offer.variant_id, options: w.target.options, url: w.target.url };
         emit(core, 'price.qualified', doc.id, data, ['price', doc.id, w.target, w.currency, offer.price_minor, claim.attempt]);
         w.period = { lowest: offer.price_minor };
       }
@@ -445,7 +452,7 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
 /** Open incidents for watches nobody managed to check, for example after the server was off. */
 export function sweep(core: Core): void {
   core.transaction(() => {
-    for (const doc of watches(core)) if (degrade(core, doc)) core.touch('watch', doc);
+    for (const doc of watches(core)) if (degrade(core, doc, GRACE)) core.touch('watch', doc);
   });
 }
 
@@ -453,6 +460,12 @@ export function sweep(core: Core): void {
 
 const isOverdue = (core: Core, w: Watch): boolean =>
   w.next_due !== null && core.now() - Math.max(w.next_due, holdOf(core, w.target.url)) > limits.lease + MINUTE;
+
+/** Whether the watch still stands behind this price. A failed or overdue check means it cannot for now. */
+export function stillOffered(core: Core, watch: string, price: unknown): boolean {
+  const w = core.doc<Watch>('watch', watch)?.data;
+  return Boolean(w && w.status === 'active' && !w.failures && !isOverdue(core, w) && w.verified?.in_stock && w.verified.price_minor === price);
+}
 
 const HEARTBEAT = 30_000;
 const STALE = 5 * MINUTE;
@@ -531,14 +544,14 @@ export function getWatch(core: Core, id: string): Row {
 
 const alertView = (core: Core, e: Row): Row => ({
   id: e.id, sequence: e.seq, type: e.type, watch_id: e.watch_id, at: core.iso(e.at as number), data: JSON.parse(e.data as string),
-  current: !e.ended_at, ended_reason: e.ended_reason,
+  current: !e.ended_at, ended_reason: e.ended_reason, delivery: deliveryOf(core, e.id as string),
 });
 
 /** Ascending sequence: passing the last one seen returns only what is newer. */
 export function listAlerts(core: Core, _call: Call, args: Row): Row {
   const after = (args.after as number) ?? 0;
   const rows = core.all(
-    'SELECT * FROM svc_events WHERE seq>? AND (? IS NULL OR watch_id=?) ORDER BY seq LIMIT ?',
+    "SELECT * FROM svc_events WHERE seq>? AND type<>'webhook.test' AND (? IS NULL OR watch_id=?) ORDER BY seq LIMIT ?",
     after, (args.watch_id as string) ?? null, (args.watch_id as string) ?? null, (args.limit as number) ?? 25,
   );
   return { alerts: rows.map((e) => alertView(core, e)), last_sequence: (rows.at(-1)?.seq as number) ?? after };

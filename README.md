@@ -38,7 +38,7 @@ Or [use an OpenAI or Anthropic API key](docs/model-setup.md).
 
 ## Connect an agent (optional)
 
-**Considering → My list** keeps what you want, own and like. An AI agent on your computer can read and change the same list once you [turn access on](docs/agents.md). It can also set up a [price watch](docs/agents.md#watch-a-price), which the studio then checks by itself. There are no notifications yet.
+**Considering → My list** keeps what you want, own and like. An AI agent on your computer can read and change the same list once you [turn access on](docs/agents.md). It can also set up a [price watch](docs/agents.md#watch-a-price), which the studio then checks by itself. It can [send a notification](docs/notifications.md) to a receiver you run.
 
 ## Good to know
 
