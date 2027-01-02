@@ -76,7 +76,7 @@ test('a studio with older clothing records is not started empty', async (t) => {
     writeFileSync(join(dir, file), '{}');
     const { status, text } = attempt();
     assert.equal(status, 1, file);
-    assert.match(text, /need a review/);
+    assert.match(text, /Review them first/);
     rmSync(join(dir, file));
   }
   assert.match(access(dir).text, /is off\. No shared list/);
@@ -93,7 +93,7 @@ test('saved try-ons and fit checks alone need a review, and deleted ones do not'
     await save([2, 'Sample Co', 'Plain Tee', 'M', 'liked'], 1);
     const refused = access(dir, 'on');
     assert.equal(refused.status, 1, collection);
-    assert.match(refused.text, /need a review/);
+    assert.match(refused.text, /Review them first/);
     await save([], 2);
     assert.equal(access(dir, 'on').status, 0, collection);
   }

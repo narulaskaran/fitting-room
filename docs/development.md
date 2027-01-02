@@ -12,6 +12,7 @@ Code map:
 - `src/server/store.ts`: private SQLite database; `notes.ts`: notes hashing and distillation.
 - `src/server/service/`: shared clothing list. `schema.ts`: input validation; `core.ts`: transactions, revisions, receipts and activity; `items.ts`: list records; `operations.ts`: the command table; `http.ts`: `/api/v1` and `/mcp`; `access.ts`: whether agents are let in.
 - `src/server/agent-access.ts`: the command that turns agent access on or off.
+- `src/server/list-review.ts` and `service/review.ts`: the reviewed move of older records onto the shared list.
 - `src/server/serve.ts`: static assets and `/api/product`, `/api/fitcheck`, `/api/store`, `/api/notes` and `/api/image` routes.
 
 `python3 generate.py` rebuilds the generic mannequin. `python3 variants.py` rebuilds collar, placket, buttons and exposed limbs. Regeneration requires NumPy, SciPy, Pillow and trimesh. Sleeve and shorts draw ranges depend on garment grid dimensions.

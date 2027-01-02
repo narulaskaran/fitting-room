@@ -27,6 +27,16 @@ async function source(dir: string): Promise<string> {
   return text.trim();
 }
 
+/** Fingerprint of the notes as they are now, or null without any. Never runs a model. */
+export async function notesHash(dir: string): Promise<string | null> {
+  try {
+    return createHash('sha256').update(await source(dir)).digest('hex');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 function valid(value: unknown, schema: JsonSchemaNode): boolean {
   if (schema.type === 'object') {
     if (!value || typeof value !== 'object') return false;

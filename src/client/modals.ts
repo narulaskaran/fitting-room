@@ -329,8 +329,13 @@ export function openMeasurements(ctx: ModalContext, after?: () => void): void {
 }
 
 export async function openShortlist(ctx: ModalContext): Promise<void> {
+  // Wanted items can change elsewhere, so read them again each time.
+  const latest = (await fetch('/profile', { headers: { 'X-Studio': '1' } })
+    .then((r) => (r.status === 200 ? r.json() : null))
+    .catch(() => null)) as ProfileData | null;
+  if (latest?.wishlistFromList) Object.assign(ctx.profile, { wishlist: latest.wishlist, wishlistFromList: true });
   const wishlist = (ctx.profile.wishlist || []).filter(
-    (w) => w.brand?.trim() || /^https?:\/\//i.test(w.url),
+    (w) => w.name?.trim() || /^https?:\/\//i.test(w.url),
   );
   const list = (await shelf('getAll', undefined, 'products')).sort((a, b) => b.updatedAt - a.updatedAt);
   const checks = ctx.getChecks();
@@ -352,8 +357,8 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
           .join('')
       : '<p>Paste a product link in the sidebar, or anywhere on this page, to check a piece before you buy it.</p>') +
       (wishlist.length
-        ? '<h3>Wishlist from ' +
-          escapeHtml(notesLabel(ctx.profile)) +
+        ? '<h3>' +
+          escapeHtml(ctx.profile.wishlistFromList ? 'Wanted' : 'Wishlist from ' + notesLabel(ctx.profile)) +
           '</h3>' +
           wishlist
             .map((w, i) => {
