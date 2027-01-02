@@ -55,8 +55,12 @@ document.querySelectorAll<HTMLElement>('[data-icon]').forEach((el) => {
 
 const profile: ProfileData = {
   items: [],
-  baseline: ['Sample top', 'Sample pants', 'Sample shoes'],
-  notes: Array(3).fill('Try a size, then compare the store chart with your measurements.') as string[],
+  baseline: ['', '', ''],
+  notes: [
+    'Compare your chest measurement with the store’s chart.',
+    'Check both waist and inseam against trousers you like.',
+    'Measure your longer foot from heel to toe and check the store’s chart.',
+  ],
   shorts: 'Compare waist and length with a pair you like.',
 };
 
@@ -175,7 +179,6 @@ function setLook(next: LookItem[]): void {
 
 const refreshCounts = async (): Promise<void> => {
   byId('count').textContent = String(await shelf('count'));
-  byId('pcount').textContent = String(await shelf('count', undefined, 'products'));
 };
 
 async function keepProduct(
@@ -254,6 +257,7 @@ async function fetchProduct(url: string, text?: string): Promise<void> {
     const link = byId<HTMLInputElement>('link');
     if (link.value.trim() === url) link.value = '';
   } else if (isCurrentProgress()) {
+    byId('title').textContent = 'Try another way';
     modalBody().innerHTML = `<p class="warn">${escapeHtml(error || 'Nothing useful was found on that page.')}</p>
     <form id="pasteform"><label>Paste the size chart or product details instead
     <textarea id="pastetext" rows="8" required maxlength="60000" placeholder="On the store page, copy the size chart (and the product name) and paste it here."></textarea></label>
@@ -528,11 +532,11 @@ initWeightPreview();
 if (profile.notesPending) void refreshNotes(ctx);
 
 {
-  const { ai, message } = status;
+  const { ai } = status;
   const who = ai && { codex: 'Codex', claude: 'Claude', api: 'Claude' }[ai.mode];
   byId('aistatus').textContent = ai
     ? `${who} reads size charts and fit notes · ${ai.model} · ${ai.effort} effort`
-    : message || '';
+    : 'Basic chart reading is on. AI is optional.';
 }
 
 byId<HTMLFormElement>('linkform').onsubmit = (e) => {

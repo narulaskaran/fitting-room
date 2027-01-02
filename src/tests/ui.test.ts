@@ -218,7 +218,7 @@ test('watches can be started, confirmed, edited, paused and retired on the websi
   assert.equal(await page.js('document.querySelector(\'#watchform [name="interval"]\').value'), '120');
   assert.equal(await page.js('document.querySelector(\'#watchform [name="cap"]\').value'), '40.00');
   await page.click('#watchform button.primary');
-  await page.see('every 120 min');
+  await page.see('every 2 hours');
   assert.deepEqual((await watches()).map((w) => [w.max_minor, w.interval_minutes]), [[4000, 120]]);
 
   // A drop needs its reference, and clearing the cap leaves only the drop.

@@ -233,6 +233,7 @@ test('the owner fits the model from points on a photo that stays in the page', {
   assert.ok(proposal.likeness.neckWidth > 0.08, JSON.stringify(proposal));
   assert.ok(proposal.adjustments.shoulders > 0.09, JSON.stringify(proposal));
   assert.deepEqual(proposal.measurements, {}, 'a photo never becomes a measurement');
-  await page.until('!!document.querySelector("#setupboth")');
+  await page.until('!!document.querySelector("#setupavatar")');
+  assert.equal(await page.js('!!document.querySelector("#setupboth")'), false);
   assert.deepEqual(page.errors, []);
 });

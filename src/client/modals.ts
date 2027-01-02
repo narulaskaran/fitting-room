@@ -66,7 +66,7 @@ let syncMessage = '';
 
 function syncAge(profile: ProfileData): string {
   const minutes = Math.floor((Date.now() - Date.parse(profile.notesTimestamp || '')) / 60000);
-  if (!Number.isFinite(minutes)) return 'No notes from ' + notesLabel(profile) + ' yet';
+  if (!Number.isFinite(minutes)) return 'No clothing notes imported yet.';
   const age =
     minutes < 1
       ? 'just now'
@@ -75,7 +75,7 @@ function syncAge(profile: ProfileData): string {
         : minutes < 1440
           ? Math.floor(minutes / 60) + ' h ago'
           : Math.floor(minutes / 1440) + ' d ago';
-  return 'Notes from ' + notesLabel(profile) + ' · read ' + age;
+  return 'Clothing notes updated ' + age;
 }
 
 export async function refreshNotes(ctx: ModalContext, button?: HTMLButtonElement | null): Promise<void> {
@@ -186,13 +186,20 @@ export function openFit(ctx: ModalContext): void {
   const hasOther = profile.items.some((r) => r.length > 0 && r[0] === 12);
   popup(
     'My fit',
-    `<p>${profile.source ? escapeHtml(profile.source) + ' fit history and your try-ons.' : 'Record a try-on to start your fit history.'} Exact results apply only to that item and size. Try uses a similar silhouette.</p>
-    <div class="notice">${['Tops', 'Pants', 'Shoes'].map((n, i) => `<h3>${n} · ${escapeHtml(profile.baseline[i])}</h3><p>${escapeHtml(profile.notes[i])}</p>`).join('')}<p>${escapeHtml(profile.shorts)}</p></div>
-    ${profile.notesEnabled ? `<button class="outline wide" id="notesRefresh" ${syncing ? 'disabled' : ''}>${syncing ? 'Reading…' : 'Re-read notes'}</button><p id="notesStatus" role="status">${syncAge(profile)}${syncMessage ? ' · ' + syncMessage : ''}</p>` : ''}
+    `<p>${profile.source ? escapeHtml(profile.source) + ' fit history and your try-ons.' : profile.items.some(r => r.length) ? 'Your saved try-ons.' : 'Record a try-on to start your fit history.'} Exact results apply only to that item and size. Try uses a similar silhouette.</p>
+    <div class="notice">${['Tops', 'Pants', 'Shoes'].map((n, i) => `<h3>${n}${profile.baseline[i] ? ' · ' + escapeHtml(profile.baseline[i]) : ''}</h3><p>${escapeHtml(profile.notes[i])}</p>`).join('')}<p>${escapeHtml(profile.shorts)}</p></div>
+    ${profile.nativeFit ? '<button id="reviewdraft" class="outline wide">Review avatar setup</button>' : ''}
+    ${profile.notesEnabled && (profile.notesTimestamp || profile.notesPending || syncing || syncMessage) ? `<button class="outline wide" id="notesRefresh" ${syncing ? 'disabled' : ''}>${syncing ? 'Reading…' : 'Re-read notes'}</button><p id="notesStatus" role="status">${escapeHtml(syncAge(profile))}${syncMessage ? ' · ' + syncMessage : ''}</p>` : ''}
     <div class="segments" id="filter">${['Tops', 'Bottoms', 'Shoes', ...(hasOther ? ['Other'] : [])].map((n) => `<button>${n}</button>`).join('')}</div><div id="history"></div>
     <div class="pair"><button id="mybody" class="outline wide">My measurements</button><button id="measure" class="primary wide">Check a size chart</button></div>`,
   );
 
+  const review = maybeById('reviewdraft');
+  if (review) review.onclick = () => {
+    modal().close();
+    if (location.hash === '#setup') void import('./setup.js').then(m => m.reviewSetup());
+    else location.hash = 'setup';
+  };
   const notesBtn = maybeById<HTMLButtonElement>('notesRefresh');
   if (notesBtn) notesBtn.onclick = () => void refreshNotes(ctx, notesBtn);
 
@@ -367,7 +374,7 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
   const listContext = contextFor(ctx);
   popup(
     'Considering',
-    (ctx.hasList() ? tabs('checked') : '') +
+    (ctx.hasList() ? tabs('checked') + '<p>Use <strong>My list</strong> to add pieces by name or manage what you want, own and like.</p>' : '') +
     (unknown ? '<p class="warn" role="alert">Your list could not be checked, so wanted pieces are not shown. <button class="link" id="retrywishes">Try again</button></p>' : '') +
     (list.length
       ? `<p>Pieces you have checked. Size suggestions update as your measurements and fit checks change.</p>` +
@@ -382,7 +389,7 @@ export async function openShortlist(ctx: ModalContext): Promise<void> {
             <button class="circle" title="Remove" data-drop="${i}">${icon('close')}</button></div>`;
           })
           .join('')
-      : '<p>Paste a product link in the sidebar, or anywhere on this page, to check a piece before you buy it.</p>') +
+      : '<p>Paste a product link to check a piece before you buy it.</p>') +
       (wishlist.length
         ? '<h3>Wishlist from ' +
           escapeHtml(notesLabel(ctx.profile)) +
