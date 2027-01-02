@@ -12,7 +12,7 @@ import { extract, FetchError, readProduct, safeGet } from './product.js';
 import { sameSite } from './origin.js';
 import { listStarted, olderRecords } from './service/access.js';
 import { Core } from './service/core.js';
-import { apiRoute, mcpRoute, studioStart } from './service/http.js';
+import { apiRoute, healthRoute, mcpRoute, studioStart } from './service/http.js';
 import { Checker } from './service/checker.js';
 import { wishes } from './service/items.js';
 import { InvalidRecord, openStore } from './store.js';
@@ -29,7 +29,8 @@ const store = personal ? openStore(personal) : null;
 // The demo has no shared list. Otherwise agents stay out until agent-access.ts lets them in.
 const list = store ? new Core(store.db) : null;
 // Price checks run here, with or without agents connected. FITTING_ROOM_WATCHES=0 stops them.
-if (list && process.env.FITTING_ROOM_WATCHES !== '0') new Checker(list).start();
+const watching = process.env.FITTING_ROOM_WATCHES !== '0';
+if (list && watching) new Checker(list).start();
 const portrait = personal ? resolve(personal, 'portrait.glb') : '';
 const avatar = portrait && existsSync(portrait) ? portrait : 'public/mannequin.glb';
 const profilePath = personal ? resolve(personal, 'fit.json') : '';
@@ -127,6 +128,11 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (personal) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
+
+  if (list && path === '/api/v1/health') {
+    healthRoute(list, req, res, watching);
+    return;
+  }
 
   if (list && (path === '/mcp' || path.startsWith('/api/v1/'))) {
     void (path === '/mcp' ? mcpRoute : apiRoute)(list, req, res);

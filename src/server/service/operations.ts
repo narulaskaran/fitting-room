@@ -149,7 +149,7 @@ export const operations: readonly Operation[] = [
     input: object({ id }, ['id']), returns: queued, run: checkWatch,
   },
   {
-    name: 'list_alerts', title: 'List alerts', method: 'GET', path: '/alerts', description: 'Price alerts in the order they happened. Pass last_sequence back as after to get only newer ones.',
+    name: 'list_alerts', title: 'List alerts', method: 'GET', path: '/alerts', description: 'Price alerts (price.qualified) and watches that need attention (watch.degraded), in the order they happened. Pass last_sequence back as after to get only newer ones.',
     input: object({ after: whole('Last sequence you have seen', 0, Number.MAX_SAFE_INTEGER), watch_id: id, limit: paging.limit }),
     returns: ['alerts', 'last_sequence'], run: listAlerts,
   },

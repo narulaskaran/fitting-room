@@ -6,6 +6,7 @@ import { agentsAllowed, listStarted, startList } from './access.js';
 import type { Call, Core, Row } from './core.js';
 import { API_VERSION, execute, guidance, type Operation, operations } from './operations.js';
 import { check, fromQuery, publish, type Schema, ServiceError, whole } from './schema.js';
+import { readiness } from './watches.js';
 
 const BODY_LIMIT = 256 * 1024;
 const PROTOCOLS = ['2025-11-25', '2025-06-18'];
@@ -99,6 +100,22 @@ export function studioStart(core: Core, req: IncomingMessage, res: ServerRespons
     }
     const started = listStarted(core);
     sendJson(res, 200, { started, older: started ? [] : older() });
+    req.resume();
+  } catch (error) {
+    sendProblem(req, res, error);
+  }
+}
+
+/** A local probe, so it answers with agent access off. Counts only, never a record. */
+export function healthRoute(core: Core, req: IncomingMessage, res: ServerResponse, enabled: boolean): void {
+  try {
+    if (!sameSite(req.headers)) throw new ServiceError(403, 'origin_rejected', 'Requests from other websites are not accepted');
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD');
+      throw new ServiceError(405, 'method_not_allowed', 'Use GET');
+    }
+    const state = readiness(core, enabled);
+    sendJson(res, state.status === 'ok' || state.status === 'idle' ? 200 : 503, state);
     req.resume();
   } catch (error) {
     sendProblem(req, res, error);
