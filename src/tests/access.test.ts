@@ -254,7 +254,10 @@ test('MCP follows the protocol without sessions', async (t) => {
 
 test('the published contracts match what runs', async (t) => {
   const { api, rpc, tool } = await lab(t);
-  const names = ['get_capabilities', 'search_items', 'get_item', 'create_item', 'update_item'];
+  const names = [
+    'get_capabilities', 'search_items', 'get_item', 'create_item', 'update_item',
+    'list_watches', 'get_watch', 'create_watch', 'update_watch', 'check_watch', 'list_alerts', 'get_alert',
+  ];
   const { tools } = (await rpc('tools/list')).result;
   assert.deepEqual(tools.map((x: { name: string }) => x.name), names);
   const update = tools[4];
@@ -269,7 +272,7 @@ test('the published contracts match what runs', async (t) => {
   const over = (await api('GET', '/capabilities')).json;
   const { failed, ...same } = await tool('get_capabilities');
   assert.deepEqual(same, over);
-  assert.deepEqual([over.operations, over.features.list, over.features.watches, failed], [names, true, false, false]);
+  assert.deepEqual([over.operations, over.features.list, over.features.watches, failed], [names, true, true, false]);
   assert.deepEqual(Object.keys(over).sort(), ['features', 'guidance', 'instance_id', 'limits', 'operations', 'version'], 'no keys or paths');
 });
 

@@ -12,6 +12,7 @@ import { type Call, canonical, changes, type Core, newId, type Row } from './cor
 import { type Item, listingUrl, lookalikes, toItem } from './items.js';
 import { operations } from './operations.js';
 import { check, fold, ServiceError } from './schema.js';
+import { stopWatches } from './watches.js';
 
 export const decisions = ['create', 'link', 'skip', 'defer'] as const;
 
@@ -386,6 +387,8 @@ function merge(core: Core, call: Call, target: unknown, from: Item): string {
   const after = filled(doc.data, from);
   const diff = changes(doc.data as unknown as Row, after as unknown as Row);
   if (Object.keys(diff).length) {
+    // A filled link or option changes what a watch was made for.
+    if (diff.url || diff.options) stopWatches(core, call, doc.id, 'item_changed');
     const next = core.save('item', { ...doc, data: after });
     core.activity('item', doc.id, 'import', call, diff, doc.revision, next.revision);
   }

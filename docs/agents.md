@@ -1,6 +1,6 @@
 # Connect an agent
 
-Agents can keep a shared clothing list in your studio: what you want, own and like. They connect over MCP or plain HTTP. You can use the same list in the studio, under **Considering → My list**.
+Agents can keep a shared clothing list in your studio: what you want, own and like, and [watch prices](#watch-a-price). They connect over MCP or plain HTTP. You can use the same list in the studio, under **Considering → My list**.
 
 ## Turn it on
 
@@ -78,8 +78,28 @@ Give each agent its own short name without spaces, such as `my-agent`, and use t
 | `GET /items/{id}` | `get_item` | One item and its recent changes |
 | `POST /items` | `create_item` | Add an item. `name` is the only required item field |
 | `PATCH /items/{id}` | `update_item` | Change, archive or restore an item |
+| `GET /watches`, `GET /watches/{id}` | `list_watches`, `get_watch` | Price watches, their health and recent checks |
+| `POST /watches`, `PATCH /watches/{id}` | `create_watch`, `update_watch` | Watch a price, then confirm, edit, pause, resume or retire it |
+| `POST /watches/{id}/checks` | `check_watch` | Check now, at most once a minute |
+| `GET /alerts`, `GET /alerts/{id}` | `list_alerts`, `get_alert` | Prices that met a limit |
 
-Saving a link never opens it.
+Saving a link never opens it. Watching its price does.
+
+## Watch a price
+
+A watch belongs to one item and one exact variant. The studio server checks it on its own schedule, without an agent or a model. The website has no watch controls or notifications yet, so agents read `list_alerts` to learn what happened.
+
+1. Save the item with its listing link and chosen options, such as size and color.
+2. Create the watch with the item's revision, the store's `currency` and `max_minor`, the highest price you would pay per item in the currency's smallest unit (`7500` is 75.00 USD). `interval_minutes` is how often to check: 360 unless you say otherwise, from 15 to 43200.
+3. Read the watch. Show the person `discovered` (product, variant, price and stock) and confirm it with `update_watch` and `confirm: { product_id, variant_id }`. A watch given the store's `product_id` and complete options confirms itself.
+
+A price at or under the limit, in stock, creates one alert. The same or a higher price stays quiet. A lower price alerts again, as does a new dip after a sellout or a price above the limit.
+
+Only stores that publish each variant's price and stock as structured data (JSON-LD) work. Anything unclear counts as unknown, with the reason in `failure`, and never alerts. A page-wide or "from" price, a member or expired price, a similar variant, an offer for another region and "online only" without plain stock don't count. A redirect to another page counts as unknown too, and a store that asks for fewer requests is left alone for as long as it asked.
+
+Archiving an item, or changing its link or options, pauses its watches. Send `watch_revisions` with that change: each running watch's id and the revision you read. The studio lists the watches and asks before it does the same. Add `pause_watches` to pause on purpose, for example after buying the item.
+
+A check requests the listing and the store's `robots.txt` from the studio's address. Turning agent access off does **not** stop checks. To stop them all, set `FITTING_ROOM_WATCHES=0` in `.env` and restart.
 
 ## Make a change safely
 

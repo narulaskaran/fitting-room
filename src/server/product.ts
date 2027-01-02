@@ -94,6 +94,7 @@ export interface SafeGetOptions {
   maxBytes?: number;
   timeout?: number;
   hops?: number;
+  userAgent?: string;
 }
 
 export interface SafeGetResponse {
@@ -101,6 +102,7 @@ export interface SafeGetResponse {
   url: string;
   type: string;
   body: Buffer;
+  retryAfter?: string;
 }
 
 // GET with redirects, size limit, decompression and public-address enforcement.
@@ -111,6 +113,7 @@ export function safeGet(
     maxBytes = 6e6,
     timeout = 15000,
     hops = 5,
+    userAgent = UA,
   }: SafeGetOptions = {},
 ): Promise<SafeGetResponse> {
   const url = checkUrl(raw);
@@ -122,7 +125,7 @@ export function safeGet(
         lookup: safeLookup as unknown as net.LookupFunction,
         timeout,
         headers: {
-          'User-Agent': UA,
+          'User-Agent': userAgent,
           Accept: accept,
           'Accept-Language': 'en-US,en;q=0.9',
           'Accept-Encoding': 'gzip, deflate, br',
@@ -135,7 +138,7 @@ export function safeGet(
           if (!hops) return reject(new FetchError('Too many redirects.'));
           try {
             const next = new URL(res.headers.location, url).href;
-            return resolve(safeGet(next, { accept, maxBytes, timeout, hops: hops - 1 }));
+            return resolve(safeGet(next, { accept, maxBytes, timeout, hops: hops - 1, userAgent }));
           } catch (e) {
             return reject(e);
           }
@@ -166,6 +169,7 @@ export function safeGet(
             url: url.href,
             type: String(res.headers['content-type'] || ''),
             body: Buffer.concat(chunks),
+            retryAfter: res.headers['retry-after'],
           }),
         );
         stream.on('error', reject);
@@ -260,9 +264,9 @@ function metaTags(html: string): Record<string, string[]> {
   return out;
 }
 
-type JsonLdNode = Record<string, unknown>;
+export type JsonLdNode = Record<string, unknown>;
 
-function jsonLd(html: string): JsonLdNode[] {
+export function jsonLd(html: string): JsonLdNode[] {
   const found: JsonLdNode[] = [];
   const walk = (node: unknown): void => {
     if (!node || typeof node !== 'object') return;
