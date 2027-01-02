@@ -1,0 +1,28 @@
+# Optional renderer for listings whose offer data is written by inline scripts.
+# It runs without a network or studio data. See docs/deployment.md.
+services:
+  fitting-room:
+    environment:
+      FITTING_ROOM_RENDER_QUEUE: /queue
+    volumes:
+      - render-queue:/queue
+  renderer:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    network_mode: none
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=256m
+    environment:
+      HOME: /tmp
+    mem_limit: 1g
+    pids_limit: 256
+    volumes:
+      - render-queue:/queue
+volumes:
+  render-queue:

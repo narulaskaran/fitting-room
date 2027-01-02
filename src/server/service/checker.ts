@@ -4,6 +4,7 @@ import { FetchError, safeGet, type SafeGetResponse } from '../product.js';
 import { listStarted } from './access.js';
 import type { Core } from './core.js';
 import { findOffer, type Offer, type Target, type Unknown, UnknownOffer } from './offers.js';
+import { rendered } from './rendered.js';
 import { beat, type Claim, claimDue, type Result, settle, storeOf, sweep } from './watches.js';
 
 const AGENT = 'Mozilla/5.0 (compatible; FittingRoom/1.0; personal price check)';
@@ -69,8 +70,11 @@ function refusal(r: SafeGetResponse, now: number): UnknownOffer {
   return new UnknownOffer(reason, { retryAfter: waitOf(r, now) });
 }
 
-/** The one supported source: offers published as structured data on the listing. */
-export function structuredSource(get: Get = publicGet, now: () => number = Date.now) {
+/** A page asking the reader to prove it is a person, told by its title or wording rather than any script it loads. */
+const challenge = /<title[^>]*>[^<]{0,80}(just a moment|access denied|attention required|are you (a )?(human|robot)|captcha)|verify (that )?you are (a )?human/i;
+
+/** The one supported source: offers published as structured data on the listing, or made by its inline scripts. */
+export function structuredSource(get: Get = publicGet, now: () => number = Date.now, queue = process.env.FITTING_ROOM_RENDER_QUEUE) {
   const robots = new Map<string, { text: string; at: number }>();
   return async (target: Target): Promise<Offer> => {
     const url = new URL(target.url);
@@ -86,7 +90,15 @@ export function structuredSource(get: Get = publicGet, now: () => number = Date.
     const r = await get(target.url);
     if (r.status !== 200) throw refusal(r, now());
     if (!/html|xml/.test(r.type)) throw new UnknownOffer('unsupported');
-    return findOffer(r.body.toString('utf8'), r.url, target, now());
+    const html = r.body.toString('utf8');
+    try {
+      return findOffer(html, r.url, target, now());
+    } catch (error) {
+      // Only a page with no offer data at all is worth rendering. A challenge is never run.
+      if (!queue || !(error instanceof UnknownOffer) || error.reason !== 'no_structured_data') throw error;
+      if (challenge.test(html)) throw new UnknownOffer('blocked');
+      return { ...findOffer(await rendered(queue, html, r.url, target), r.url, target, now()), source: 'rendered' };
+    }
   };
 }
 

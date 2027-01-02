@@ -33,3 +33,17 @@ The studio's own requests, including the ones that read and change the shared li
 [Agent access](agents.md), once turned on, follows the same rules: anyone who can reach the studio can read and change the shared list. Keep it off on a shared network.
 
 Node binds to loopback by default. The image sets `FITTING_ROOM_HOST=0.0.0.0` for bridge traffic. Avoid host networking with that setting. On Linux, a private Node deployment with a data directory and Tailscale CLI can set `FITTING_ROOM_TAILSCALE=1` to bind only loopback and the Tailscale IPv4 address and allow devices belonging to the same user. Restart after devices change.
+
+## Offline listing renderer
+
+Some stores write their offer data with a script in the page, so a plain read finds none. This optional second container runs those scripts:
+
+```sh
+docker compose -f compose.yaml -f compose.render.yaml up -d --build
+```
+
+Name both files in every later `docker compose` command, or list them in `COMPOSE_FILE`.
+
+The studio fetches the listing as usual, then passes the page, its address and the watch's options through a shared volume. The renderer has no network, studio data or credentials, a read-only file system and no capabilities. Chromium's own sandbox does not work inside such a container and is off, so the container is the boundary. Treat anything it returns as the store's own claim: it is matched as strictly as a page read directly.
+
+It picks options only from `<select>` controls whose labels match the option names, and reports the check as unknown when another choice is left open. Scripts loaded from elsewhere, live inventory requests, swatch buttons, challenges and logins are not supported. A blocked or challenged page is never retried this way.

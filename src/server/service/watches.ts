@@ -434,7 +434,7 @@ export function settle(core: Core, claim: Claim, result: Result): 'verified' | '
       w.incident = null;
     }
     schedule(core, w);
-    const evidence = { product_id: offer.product_id, variant_id: offer.variant_id, price_minor: offer.price_minor, currency: offer.currency, in_stock: offer.in_stock, source: 'structured' };
+    const evidence = { product_id: offer.product_id, variant_id: offer.variant_id, price_minor: offer.price_minor, currency: offer.currency, in_stock: offer.in_stock, source: offer.source ?? 'structured' };
     let activated = false;
     if (!w.confirmed) {
       w.discovered = offer;
