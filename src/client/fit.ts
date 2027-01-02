@@ -131,10 +131,8 @@ export function advice(
   let note = item.id === 7 ? profile.shorts : profile.notes[group];
   if (group === 0 && item.id === 2 && profile.teeTip) note = profile.teeTip;
   if (group === 0 && item.size === 'S' && profile.smallTip) note = profile.smallTip;
-  return [
-    'Starting point · ' + (item.id === 7 ? profile.defaults?.[2] || 'Shorts' : profile.baseline[group]),
-    note,
-  ];
+  const baseline = item.id === 7 ? profile.defaults?.[2] : profile.baseline[group];
+  return [baseline ? 'Starting point · ' + baseline : 'Check your fit', note];
 }
 
 export function chart(

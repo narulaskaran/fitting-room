@@ -220,6 +220,9 @@ test('the page saves try-ons after the move and asks for a reload when it is beh
   const page = await openBrowser(t, chromium!);
   await page.go(`http://127.0.0.1:${s.server.port}/`);
   await page.until('!!document.querySelector("#aistatus")?.textContent');
+  await page.click('#profile');
+  await page.has('#reviewdraft');
+  await page.click('#dismiss');
   const record = async (name: string) => {
     await page.click('#logfit');
     await page.type('#brand', 'Sample Co');

@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 
 // Generic demo assets only. Never add anything derived from a real person.
-const ALLOWED_BINARIES = ['public/mannequin.glb', 'public/variants.glb', 'public/wardrobe.png'];
+const ALLOWED_BINARIES = ['docs/screenshots/studio.png', 'docs/screenshots/phone.png', 'public/mannequin.glb', 'public/variants.glb', 'public/wardrobe.png'];
 const PRIVATE_NAMES = [
   'fit.json',
   'studio.db',

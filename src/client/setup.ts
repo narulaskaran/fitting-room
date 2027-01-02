@@ -136,7 +136,8 @@ function show(status: Status, draft: Progress | null): void {
       ${built ? '<div class="segments" role="group" aria-label="Compare"><button data-shape="current" aria-pressed="false">Current</button><button data-shape="proposed" aria-pressed="true" class="on">Proposed</button></div>' : ''}
       <div class="actions">
         ${!built && !draft.stale ? `<button id="setupbuild" class="primary"${building ? ' disabled' : ''}>${building ? 'Building…' : 'Build preview'}</button>` : ''}
-        ${built ? '<button id="setupboth" class="primary">Save both</button><button id="setupavatar">Save avatar only</button>' : ''}
+        ${built && sizing ? '<button id="setupboth" class="primary">Save sizing and avatar</button>' : ''}
+        ${built ? `<button id="setupavatar" class="${sizing ? '' : 'primary'}">${sizing ? 'Save avatar only' : 'Save avatar'}</button>` : ''}
         ${sizing && !draft.stale ? '<button id="setupsizing">Save sizing only</button>' : ''}
         <button id="setupdiscard">Discard</button>
       </div>

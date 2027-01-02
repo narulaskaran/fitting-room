@@ -338,7 +338,7 @@ async function sendProfile(res: ServerResponse, refresh: boolean): Promise<void>
         return;
       }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ ...projectFit(list!), wishlist: wishes(list!), wishlistFromList: true, notesEnabled: false }));
+      res.end(JSON.stringify({ ...projectFit(list!), nativeFit: true, wishlist: wishes(list!), wishlistFromList: true, notesEnabled: false }));
       return;
     }
     const base =

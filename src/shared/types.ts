@@ -209,6 +209,7 @@ export interface ProfileData {
   baseCount?: number;
   notesTimestamp?: string;
   notesEnabled?: boolean;
+  nativeFit?: boolean;
   notesPending?: boolean;
   notesLabel?: string;
   status?: 'updated' | 'unchanged' | 'cached' | 'unavailable';

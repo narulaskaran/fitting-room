@@ -1,14 +1,19 @@
 # Fitting Room
 
-Find your size in clothes you see online, and preview them on a 3D mannequin before you buy.
+A wardrobe and 3D fitting room that runs on your own computer.
 
-Paste a link to a shirt and enter your chest measurement. Fitting Room reads the store's size chart, suggests a size and tells you why. Then put the shirt on the mannequin and turn it around.
+Paste a link to a shirt and compare the store’s size chart with a shirt you already like. Try it with two different pairs of trousers, save the outfit, then set a price alert for your size and color.
 
-It runs on your own computer, in your browser.
+<p>
+  <img src="docs/screenshots/studio.png" alt="Comparing a red crewneck and dark trousers with a green polo and chinos on the sample mannequin" width="75%">
+  <img src="docs/screenshots/phone.png" alt="Trying the red crewneck on a phone with the same sample wardrobe" width="22%">
+</p>
+
+You can use the studio on its own or connect an AI agent to the same wardrobe. You don’t need an AI subscription to check a size chart, put together a look or watch a price.
 
 ## Start it
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer.
+Install [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer. Then run these commands in a terminal.
 
 ```sh
 git clone https://github.com/narulaskaran/fitting-room.git
@@ -16,32 +21,32 @@ cd fitting-room
 docker compose up -d --build
 ```
 
-Open http://localhost:8764 and paste a product link into **Thinking of buying something?**. Everything you check is saved under **Considering**.
+Open [Fitting Room](http://localhost:8764). The first build can take a few minutes.
 
-If a store blocks the reader, use a screenshot instead. The [studio guide](docs/workflow.md) covers that, comparing outfits and more.
+**Just looking?** Choose **Compare**, then change the top, color or trousers. The original stays on the left. **Save look** keeps the outfit on the right. You can try this with the sample mannequin before adding anything about yourself.
 
-## Set it up with a coding agent
+## Make it yours
 
-Give your coding agent the [Fitting Room setup skill](skills/fitting-room-setup/SKILL.md). It starts the studio, asks before turning anything on and helps you record what you want, own and like. It can also help shape the 3D model to your measurements, with optional approximate likeness from photos that stay in your browser. The [setup guide](docs/setup.md) explains what to expect.
+- **Find your size.** Open **My fit → My measurements** and enter what you know. Paste a store link under **Thinking of buying something?** If the store blocks the reader, paste the chart text or try a screenshot. The 3D preview is approximate, especially for fabric and drape.
+- **Keep a wardrobe.** Go to **Considering → My list → Add by name**, or save a checked page to your list. Mark what you want, own or like. You can pick more than one.
+- **Watch a price.** On a piece with a link, choose **Watch price**. Set a maximum price, a percentage drop or both. Check **Considering → Price watches** to confirm the exact variant and see alerts. Checks run every six hours by default while the studio is running. Some stores don’t publish enough information to verify a variant.
 
-## Add AI (optional)
+Already using Fitting Room? [Review your existing records](docs/agents.md#bring-in-older-records) before starting a shared list.
 
-AI reads harder size charts and turns on **Fit check**, which uses photos of you wearing something to improve later suggestions.
+## Connect an agent
 
-To sign in with Codex:
+Give a coding agent on your computer this prompt.
 
-```sh
-docker compose run --rm fitting-room codex login --device-auth
-```
+> Read [the Fitting Room setup skill](skills/fitting-room-setup/SKILL.md) in this checkout. Help me set up my wardrobe. Check what’s already saved and ask before turning on access or sharing any photos.
 
-Or [use an OpenAI or Anthropic API key](docs/model-setup.md).
+Once connected, try asking “Which jackets do I own?” or “Watch this jacket in navy for 20% off the price I saw today.” Agents can use [MCP or HTTP](docs/agents.md#connect). To have your agent tell you when a price drops, [connect a webhook receiver](docs/notifications.md).
 
-## Connect an agent (optional)
+For a personalized model, [move sizing into the studio](docs/agents.md#move-sizing-into-the-studio) and have the agent prepare a draft. Open **My fit → Review avatar setup** to compare it with your current model before saving. You can mark points on a photo in your browser for an approximate likeness. [Guided setup](docs/setup.md) explains what stays private.
 
-**Considering → My list** keeps what you want, own and like. An AI agent on your computer can read and change the same list once you [turn access on](docs/agents.md). You or the agent can set up a [price watch](docs/workflow.md#price-watches), which the studio then checks by itself. It can [send a notification](docs/notifications.md) to a receiver you run.
+## Privacy and storage
 
-## Good to know
+The default Docker setup stores your records in a local volume and listens only on this computer. **There’s no password.** Anyone who can reach the studio can use it. Read [networking and backups](docs/deployment.md) before sharing access or removing the volume.
 
-- **The 3D preview is approximate.** It can't show how fabric stretches or moves.
-- **There is no password.** Only your own computer can open it at first. Read [Networking](docs/deployment.md#networking) before sharing it with your phone or anyone else.
-- **Your data stays on your computer**, except the listing text, notes or photos that AI features send to your provider. [Back it up](docs/deployment.md) before deleting the Docker volume.
+Agent access is off by default. [Optional AI features](docs/model-setup.md) can interpret harder charts and review fit photos. Your agent or AI provider may receive what you share with it.
+
+[Studio guide](docs/workflow.md) · [Developer guide](docs/development.md)

@@ -149,9 +149,15 @@ function readRule(f: RuleFields, currency: string): Pick<Watch, 'max_minor' | 'd
   return { max_minor, drop: { baseline_minor, bps, source: f.source.trim(), date: f.date } };
 }
 
+const cadence = (minutes: number): string => {
+  if (minutes % 1440 === 0) return minutes === 1440 ? 'day' : minutes / 1440 + ' days';
+  if (minutes % 60 === 0) return minutes === 60 ? 'hour' : minutes / 60 + ' hours';
+  return minutes + ' min';
+};
+
 const ruleInputs = (f: RuleFields, currency: string): string =>
   `<label>Maximum price${currency ? ` (${e(currency)})` : ''}<input name="cap" inputmode="decimal" value="${e(f.cap)}"></label>
-  <details${f.pct ? ' open' : ''}><summary>Or a drop from a price you saw</summary>
+  <details${f.pct ? ' open' : ''}><summary>Percentage drop (optional)</summary>
   <label>At least this percent lower<input name="pct" inputmode="decimal" value="${e(f.pct)}"></label>
   <label>Reference price of this exact variant<input name="baseline" inputmode="decimal" value="${e(f.baseline)}"></label>
   <label>Where you saw it<input name="source" maxlength="200" value="${e(f.source)}"></label>
@@ -190,7 +196,7 @@ function warnings(state: State & { started: true }): string {
   const out: string[] = [];
   if (checks.status === 'off') out.push('Price checks are turned off on the server, so nothing here is being checked.');
   if (checks.status === 'stale') out.push(`Price checks have stopped or fallen behind. Last heard: ${when(checks.heartbeat_at)}. Restart the studio if this stays.`);
-  if (checks.watches && checks.delivery === 'off') out.push('No webhook is set up, so alerts only appear here. The guide is docs/notifications.md.');
+  if (checks.watches && checks.delivery === 'off') out.push('Alerts appear here. Set up a webhook to send them to your agent.');
   if (checks.delivery === 'outstanding') {
     out.push('Some notifications from the past week have not been delivered. ' + (checks.last_delivery === 'accepted'
       ? 'The latest attempt got through, so the destination is reachable now.'
@@ -269,7 +275,7 @@ export async function openWatches(ctx: ListContext): Promise<void> {
         ? watches
             .map(
               (w) => `<div class="row"><div class="grow"><strong>${e(w.item_name ?? 'Removed piece')} · ${e(healthText[w.health] ?? w.health)}</strong>
-        <small>${e([optionText(w.target.options), 'Alert ' + ruleText(w), `Every ${w.interval_minutes} min`].filter(Boolean).join(' · '))}</small>
+        <small>${e([optionText(w.target.options), 'Alert ' + ruleText(w), `Every ${cadence(w.interval_minutes)}`].filter(Boolean).join(' · '))}</small>
         <small>${e(`Last verified ${w.last_verified ? `${when(w.last_verified.stock_at)}: ${w.last_verified.in_stock ? amount(w.last_verified.price_minor, w.currency) : 'sold out'}` : 'never'} · Next check ${w.next_check_at ? when(w.next_check_at) : 'none'}`)}</small>
         ${w.failure ? `<small class="warn">${e(w.failure.action)}</small>` : ''}
         <div class="links"><button class="link" data-manage="${e(w.id)}">Manage</button></div></div></div>`,
@@ -343,10 +349,10 @@ async function openWatch(ctx: ListContext, id: string, { notice = '', follow = 1
     ${w.paused_reason && w.status === 'paused' && w.paused_reason !== 'requested' ? `<p class="warn">Paused: ${e(words(w.paused_reason))}.</p>` : ''}
     ${fact('Variant', [optionText(w.target.options) || 'No options chosen', w.target.product_id && 'Product ' + w.target.product_id, w.target.variant_id && 'Variant ' + w.target.variant_id].filter(Boolean).join(' · '))}
     <p><a class="link" href="${e(w.target.url)}" target="_blank" rel="noopener noreferrer">Listing ↗</a></p>
-    ${fact('Alert', `${ruleText(w)}, checked every ${w.interval_minutes} min`)}
+    ${fact('Alert', `${ruleText(w)}, checked every ${cadence(w.interval_minutes)}`)}
     ${w.drop ? fact('Reference price', `${amount(w.drop.baseline_minor, w.currency)}, seen ${w.drop.date}: ${w.drop.source}`) : ''}
     ${fact('Last verified', v ? `${when(v.stock_at)}: ${v.in_stock ? amount(v.price_minor, w.currency) : 'Sold out'}` : 'Never')}
-    ${fact('Last attempt', when(w.last_attempt_at) + (w.consecutive_failures ? `, ${w.consecutive_failures} failed in a row` : ''))}
+    ${fact('Last attempt', when(w.last_attempt_at) + (w.consecutive_failures === 1 ? ", check failed" : w.consecutive_failures ? `, ${w.consecutive_failures} failed in a row` : ''))}
     ${fact('Next check', w.next_check_at ? when(w.next_check_at) : 'None scheduled')}
     ${d ? `<div class="warn"><p>Is this the exact item you want?</p><p>${e(offer(d))}</p>${w.drop ? `<p>Your reference price of ${e(amount(w.drop.baseline_minor, w.currency))} must be for this same one.</p>` : ''}<button class="outline" data-do="confirm">Yes, watch this one</button></div>` : ''}
     ${choices.length ? `<div><p><strong>Choose the one to watch</strong></p>${choices.map((c, n) => `<button class="outline" data-choice="${n}">${e(optionText(c))}</button>`).join(' ')}</div>` : ''}
