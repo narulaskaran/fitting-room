@@ -14,7 +14,7 @@ If the studio already has clothing records, [review them](agents.md#bring-in-old
 
 ## Price watches
 
-**Watch price** on a piece with a link asks for the currency the store charges in, the most you would pay and how often to check (every 360 minutes unless you say otherwise, from 15 minutes to 30 days). The studio checks by itself, without an agent or a model. Nothing is bought.
+**Watch price** on a piece with a link asks for the currency the store charges in, the most you would pay (or a percentage below a price you saw, or both) and how often to check (every 360 minutes unless you say otherwise, from 15 minutes to 30 days). The studio checks by itself, without an agent or a model. Nothing is bought.
 
 A watch starts only after it has settled on one exact variant. Under **Considering → Price watches**, open it to confirm what the store's page showed, or to choose among variants when your options fit more than one. There you can also change the limit or frequency, check now, pause, resume and retire, and read its recent checks and alerts. [What can be watched](agents.md#watch-a-price) is the same for you and for agents.
 
